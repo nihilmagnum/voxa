@@ -75,9 +75,16 @@ pub(crate) fn decode(
         .map(|chunk| f32::from_le_bytes(*chunk))
         .collect();
     drop(audio);
-    let tokens = model.tokenize(context, context.len())?;
     let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-    params.set_tokens(&tokens);
+    // В длинной диктовке Whisper может повторять предыдущие 30-секундные окна.
+    // Без переноса контекста словарь применяется после правки.
+    let tokens;
+    if samples.len() > 30 * 16_000 {
+        params.set_n_max_text_ctx(0);
+    } else {
+        tokens = model.tokenize(context, context.len())?;
+        params.set_tokens(&tokens);
+    }
     params.set_language(None);
     params.set_print_progress(false);
     params.set_print_realtime(false);
