@@ -12,7 +12,10 @@ const INSTRUCTIONS: &str = "Ты редактор диктовки. Верни �
 Я, ну, я думаю → Я думаю.
 В среду. Ой, в четверг → В четверг.
 Meet on Monday, sorry, Friday. → Meet on Friday.
-Уточни у Тома. When are we leaving? → Уточни у Тома, when are we leaving?";
+Уточни у Тома. When are we leaving? → Уточни у Тома, when are we leaving?
+При смене языка внутри предложения не разрывай его точкой. Поставь запятую перед английским вопросом после просьбы спросить или уточнить. Обычные английские слова внутри фразы пиши со строчной буквы, оставь регистр имён собственных и аббревиатур.
+Проверь Pull Request в GitHub → Проверь pull request в GitHub.
+Спроси у Майка Did she arrive? → Спроси у Майка, did she arrive?";
 
 #[derive(Deserialize)]
 struct Message {

@@ -19,15 +19,12 @@ pub async fn listen(sender: async_channel::Sender<Event>) -> Result<(), ashpd::E
     let pressed = portal
         .receive_activated()
         .await?
-        .map(|e| (e.shortcut_id().to_owned(), true));
+        .filter_map(|e| shortcut(e.shortcut_id()).map(Event::Press));
     let released = portal
         .receive_deactivated()
         .await?
-        .map(|e| (e.shortcut_id().to_owned(), false));
-    let closed = session
-        .receive_closed()
-        .await?
-        .map(|_| (String::new(), false));
+        .filter_map(|e| shortcut(e.shortcut_id()).map(Event::Release));
+    let closed = session.receive_closed().await?.map(|_| Event::Unavailable);
     let mut keys = pressed.or(released).or(closed);
     let list = portal
         .list_shortcuts(&session, Default::default())
@@ -54,21 +51,18 @@ pub async fn listen(sender: async_channel::Sender<Event>) -> Result<(), ashpd::E
         .collect::<Vec<_>>()
         .join("\n");
     let _ = sender.send(Event::Bound(descriptions)).await;
-    while let Some((id, down)) = keys.next().await {
-        let key = match id.as_str() {
-            "hold" => Shortcut::Hold,
-            "toggle" => Shortcut::Toggle,
-            "" => break,
-            _ => continue,
-        };
-        let event = if down {
-            Event::Press(key)
-        } else {
-            Event::Release(key)
-        };
-        if sender.send(event).await.is_err() {
+    while let Some(event) = keys.next().await {
+        if matches!(event, Event::Unavailable) || sender.send(event).await.is_err() {
             break;
         }
     }
     Ok(())
+}
+
+fn shortcut(id: &str) -> Option<Shortcut> {
+    match id {
+        "hold" => Some(Shortcut::Hold),
+        "toggle" => Some(Shortcut::Toggle),
+        _ => None,
+    }
 }
