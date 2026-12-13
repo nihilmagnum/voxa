@@ -1,0 +1,25 @@
+[package]
+name = "voxa"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = ["vulkan"]
+vulkan = ["whisper-rs/vulkan"]
+
+[dependencies]
+ashpd = { version = "0.13.13", default-features = false, features = ["async-io", "global_shortcuts"] }
+async-channel = "2"
+futures-lite = "2"
+gtk = { package = "gtk4", version = "0.11" }
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3", default-features = false, features = ["json"] }
+whisper-rs = "0.16"
+
+[profile.dev]
+debug = 0
+
+[profile.dev.package.whisper-rs-sys]
+opt-level = 3

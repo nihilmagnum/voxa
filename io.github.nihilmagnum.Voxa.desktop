@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Voxa
+Comment=Local voice dictation
+Comment[ru]=Локальный голосовой ввод
+Exec=voxa
+Icon=audio-input-microphone
+Categories=Utility;Accessibility;
+Terminal=false
