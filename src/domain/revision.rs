@@ -1,0 +1,281 @@
+use super::Dictionary;
+use regex::Regex;
+use std::sync::LazyLock;
+
+pub(crate) const CORRECTIONS: &[&[&str]] = &[&["ой"], &["точнее"], &["sorry"], &["i", "mean"]];
+
+#[derive(Clone, Copy)]
+pub enum ReviewReason {
+    Revision,
+    Settings,
+    SpeechEnding,
+}
+
+pub struct ResultText {
+    text: String,
+    review: Option<ReviewReason>,
+}
+
+impl ResultText {
+    pub(crate) fn without_revision(raw: &str, dictionary: &Dictionary) -> Self {
+        Self {
+            text: dictionary.apply(raw),
+            review: None,
+        }
+    }
+
+    pub fn prepare(raw: String, edited: Option<String>, dictionary: &Dictionary) -> Self {
+        if let Some(edited) = edited {
+            let text = dictionary.apply(&edited);
+            if preserves_words(&dictionary.apply(&raw), &text) {
+                return Self { text, review: None };
+            }
+        }
+        Self::for_review(raw, ReviewReason::Revision)
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub(crate) fn for_review(text: String, reason: ReviewReason) -> Self {
+        Self {
+            text,
+            review: Some(reason),
+        }
+    }
+
+    pub(crate) fn require_ending_review(mut self) -> Self {
+        self.review.get_or_insert(ReviewReason::SpeechEnding);
+        self
+    }
+
+    pub fn review_reason(&self) -> Option<ReviewReason> {
+        self.review
+    }
+
+    pub fn may_insert(&self) -> bool {
+        self.review.is_none()
+    }
+}
+
+struct Token<'a> {
+    literal: &'a str,
+    key: String,
+    pause_before: bool,
+}
+
+impl Token<'_> {
+    fn number(&self) -> bool {
+        self.literal.starts_with(char::is_numeric)
+    }
+
+    fn plain_word(&self) -> bool {
+        self.literal.chars().all(char::is_alphabetic)
+    }
+
+    fn can_replace(&self, old: &Token, previous: Option<&Token>) -> bool {
+        if old.key == "may" {
+            return previous.is_some_and(|word| {
+                matches!(
+                    word.key.as_str(),
+                    "in" | "from" | "to" | "until" | "by" | "for"
+                )
+            }) && matches!(
+                self.key.as_str(),
+                "january"
+                    | "february"
+                    | "march"
+                    | "april"
+                    | "june"
+                    | "july"
+                    | "august"
+                    | "september"
+                    | "october"
+                    | "november"
+                    | "december"
+            );
+        }
+        if old.number() {
+            let separators = |c: &char| !c.is_numeric();
+            return self.number()
+                && self
+                    .literal
+                    .chars()
+                    .filter(separators)
+                    .eq(old.literal.chars().filter(separators));
+        }
+        old.plain_word()
+            && self.plain_word()
+            && !old.protected()
+            && !matches!(self.key.as_str(), "что" | "чтобы" | "that")
+            && (!old.literal.starts_with(char::is_uppercase)
+                || self.literal.starts_with(char::is_uppercase))
+    }
+
+    fn protected(&self) -> bool {
+        const NEGATION: &[&str] = &[
+            "не",
+            "нет",
+            "ни",
+            "без",
+            "никогда",
+            "нельзя",
+            "no",
+            "not",
+            "never",
+            "without",
+        ];
+        const UNCERTAINTY: &[&str] = &[
+            "вряд",
+            "ли",
+            "вроде",
+            "бы",
+            "возможно",
+            "наверное",
+            "кажется",
+            "может",
+            "пожалуй",
+            "maybe",
+            "perhaps",
+            "probably",
+            "may",
+            "might",
+            "could",
+            "would",
+            "should",
+        ];
+        NEGATION.contains(&self.key.as_str()) || UNCERTAINTY.contains(&self.key.as_str())
+    }
+}
+
+fn tokens(text: &str) -> Vec<Token<'_>> {
+    static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\d+(?:[.,:/]\d+)*|/?[\p{L}_][\w'’]*(?:[./-][\w-]+)*|[!<>=+*/&|%-]+|[^\s.,…?;:«»„“”"]"#).unwrap()
+    });
+    let mut tokens = Vec::new();
+    let mut end = 0;
+    for hit in TOKEN.find_iter(text) {
+        let literal = hit.as_str();
+        let pause_before = !text[end..hit.start()].trim().is_empty();
+        end = hit.end();
+        if literal == "!"
+            && !text[..hit.start()].ends_with(char::is_whitespace)
+            && (text[end..].is_empty() || text[end..].starts_with(char::is_whitespace))
+        {
+            continue;
+        }
+        // Словарь уже применён к обоим текстам. Редактору нельзя менять
+        // регистр возможной единицы измерения, даже если её нет в словаре.
+        let possible_unit = tokens.last().is_some_and(Token::number) && !pause_before;
+        let identifier =
+            literal.contains(['_', '@', '.', '/']) || literal.chars().any(char::is_numeric);
+        tokens.push(Token {
+            literal,
+            key: if possible_unit || identifier {
+                literal.to_owned()
+            } else {
+                literal.to_lowercase()
+            },
+            pause_before,
+        });
+    }
+    tokens
+}
+
+fn preserves_words(original: &str, edited: &str) -> bool {
+    let source = tokens(original);
+    let result = tokens(edited);
+    if result.is_empty() {
+        return false;
+    }
+    let mut matched = 0;
+    for word in &result {
+        let Some(gap) = source[matched..]
+            .iter()
+            .position(|input| input.key == word.key)
+        else {
+            return false;
+        };
+        let next = matched + gap;
+        let skipped = &source[matched..next];
+        if !is_disfluency(&source[..matched], skipped)
+            && !is_correction(&source[..matched], skipped, &source[next..])
+        {
+            return false;
+        }
+        matched = next + 1;
+    }
+    is_disfluency(&source[..matched], &source[matched..])
+}
+
+fn is_disfluency(before: &[Token], skipped: &[Token]) -> bool {
+    let words = skipped
+        .iter()
+        .filter(|word| !matches!(word.key.as_str(), "ну" | "э" | "эм" | "ээ" | "um" | "uh"));
+    repeats_suffix(before, words)
+}
+
+fn repeats_suffix<'a>(
+    before: &[Token],
+    words: impl DoubleEndedIterator<Item = &'a Token<'a>>,
+) -> bool {
+    let mut previous = before.iter().rev();
+    words
+        .rev()
+        .all(|word| word.plain_word() && previous.next().is_some_and(|prev| prev.key == word.key))
+}
+
+fn is_correction(before: &[Token], skipped: &[Token], replacement: &[Token]) -> bool {
+    for marker in CORRECTIONS {
+        let Some(position) = skipped.windows(marker.len()).position(|words| {
+            words
+                .iter()
+                .map(|word| word.key.as_str())
+                .eq(marker.iter().copied())
+        }) else {
+            continue;
+        };
+        let old = &skipped[..position];
+        let tail = &skipped[position + marker.len()..];
+        let repeated = !tail.is_empty();
+        if !repeats_suffix(before, tail.iter()) {
+            return false;
+        }
+        let pause = skipped[position].pause_before;
+        // «Точнее» бывает сравнением, а «I mean» может объяснять предыдущие слова.
+        if marker == &["точнее"] && !pause && !repeated {
+            return false;
+        }
+        if marker == &["i", "mean"]
+            && !repeated
+            && !(pause
+                && before.last().is_some_and(|word| {
+                    matches!(
+                        word.key.as_str(),
+                        "at" | "by" | "for" | "from" | "in" | "on" | "to" | "until"
+                    )
+                }))
+        {
+            return false;
+        }
+        let (old, new) = match (old, replacement) {
+            ([first, rest @ ..], [next, remaining @ ..])
+                if matches!(
+                    (first.key.as_str(), next.key.as_str()),
+                    ("во", "в") | ("в", "во")
+                ) =>
+            {
+                (rest, remaining)
+            }
+            _ => (old, replacement),
+        };
+        return (old.len() == 1 || repeated && old.len() == 2)
+            && new.len() >= old.len()
+            && old
+                .iter()
+                .zip(new)
+                .all(|(old, new)| new.can_replace(old, before.last()));
+    }
+    false
+}

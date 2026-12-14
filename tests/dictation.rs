@@ -1,91 +1,169 @@
-use voxa::{Action, Dictation, Dictionary, Failure, ResultText, Shortcut, process_recording};
+use voxa::{
+    application::{
+        DEFAULT_EDITOR, Failure, Postprocessing, Transcription, parse_dictionary, process_recording,
+    },
+    domain::{Action, Capture, Dictation, Dictionary, ResultText, Shortcut},
+    infrastructure::{self, Audio, Whisper, revise},
+};
 
-fn hold(text: &str, words: &str, edit: impl FnOnce(&str) -> Option<String>) -> Dictation {
-    let mut voxa = Dictation::default();
-    assert!(matches!(
-        voxa.press(Shortcut::Hold),
-        Action::Start(Shortcut::Hold)
-    ));
-    assert!(matches!(voxa.release(Shortcut::Hold), Action::Finish));
-    let output = process_recording(
-        &Dictionary::from_lines(words),
-        |_| Ok(text.to_owned()),
-        edit,
+fn start() -> Result<Capture<(), u32>, Failure> {
+    Ok(Capture {
+        recording: (),
+        target: Some(42),
+    })
+}
+
+fn edit(text: &str, words: &str, revise: impl FnOnce(&str) -> Option<String>) -> ResultText {
+    process_recording(
+        &parse_dictionary(words),
+        |_| Ok(text.into()),
+        &Postprocessing::Enabled(DEFAULT_EDITOR.into()),
+        |_, raw| revise(raw),
     )
-    .unwrap();
-    voxa.display(output).unwrap();
-    voxa
+    .unwrap()
 }
 
 #[test]
-fn hold_to_dictate_then_copy_until_the_next_recording() {
-    let mut voxa = hold("Привет, мир!", "", |_| None);
-    let mut clipboard = String::new();
-    voxa.copy(|text| clipboard = text.to_string());
-    assert_eq!(clipboard, "Привет, мир!");
-    voxa.press(Shortcut::Hold);
-    assert!(voxa.result().is_none());
-    voxa.copy(|_| panic!("Old result copied"));
-    assert_eq!(clipboard, "Привет, мир!");
+fn the_previous_result_survives_a_failed_start() {
+    let mut session = Dictation::default();
+    assert!(matches!(
+        session.press(Shortcut::Hold, start),
+        Ok(Action::Connecting)
+    ));
+    session.confirm_input();
+    assert!(matches!(
+        session.release(Shortcut::Hold),
+        Action::Finish(())
+    ));
+    let output = edit("Привет", "", |_| Some("Привет!".into()));
+    assert_eq!(session.complete(output).unwrap().target, Some(42));
+    assert!(
+        session
+            .press(Shortcut::Hold, || Err(Failure::Microphone))
+            .is_err()
+    );
+    assert_eq!(session.result().unwrap().text(), "Привет!");
+    session.press(Shortcut::Hold, start).unwrap();
+    assert_eq!(session.result().unwrap().text(), "Привет!");
+    session.failed();
+    assert_eq!(session.result().unwrap().text(), "Привет!");
+    session.press(Shortcut::Hold, start).unwrap();
+    session.confirm_input();
+    assert!(session.result().is_none());
 }
 
 #[test]
 fn toggle_keeps_recording_after_key_up_and_finishes_once() {
-    let mut voxa = Dictation::default();
+    let mut session = Dictation::default();
     assert!(matches!(
-        voxa.press(Shortcut::Toggle),
-        Action::Start(Shortcut::Toggle)
+        session.press(Shortcut::Toggle, start),
+        Ok(Action::Connecting)
     ));
-    assert!(matches!(voxa.release(Shortcut::Toggle), Action::Ignore));
-    assert!(matches!(voxa.release(Shortcut::Hold), Action::Ignore));
-    assert!(matches!(voxa.press(Shortcut::Toggle), Action::Finish));
-    assert!(matches!(voxa.release(Shortcut::Toggle), Action::Ignore));
-    let result = voxa
-        .display(ResultText::Edited("Long message".into()))
-        .unwrap();
-    assert_eq!(result.text(), "Long message");
-    voxa.press(Shortcut::Hold);
-    assert!(voxa.result().is_none());
-    assert!(
-        voxa.display(ResultText::Original("Late result".into()))
-            .is_none()
-    );
-    assert!(matches!(voxa.release(Shortcut::Hold), Action::Finish));
+    session.confirm_input();
+    assert!(matches!(session.release(Shortcut::Toggle), Action::Ignore));
+    assert!(matches!(session.release(Shortcut::Hold), Action::Ignore));
+    assert!(matches!(
+        session.press(Shortcut::Toggle, start),
+        Ok(Action::Finish(()))
+    ));
+    assert!(matches!(session.release(Shortcut::Toggle), Action::Ignore));
+    assert!(matches!(
+        session.press(Shortcut::Hold, start),
+        Ok(Action::Ignore)
+    ));
+}
+
+#[test]
+fn manual_dictation_ignores_shortcuts_and_keeps_the_result_for_copying() {
+    let mut session = Dictation::default();
+    assert!(matches!(
+        session.start_manually(|| Ok::<_, Failure>(())),
+        Ok(Action::Connecting)
+    ));
+    assert!(!session.shortcuts_lost());
+    assert!(matches!(
+        session.confirm_input(),
+        Action::Recording { interrupted: false }
+    ));
+    assert!(matches!(
+        session.press(Shortcut::Toggle, start),
+        Ok(Action::Ignore)
+    ));
+    assert!(matches!(session.finish_manually(), Action::Finish(())));
+    let output = edit("Диктовка", "", |raw| Some(raw.into()));
+    assert_eq!(session.complete(output).unwrap().target, None);
+    assert_eq!(session.result().unwrap().text(), "Диктовка");
+}
+
+#[test]
+fn the_stop_button_works_during_connection_and_after_the_first_sample() {
+    let mut session = Dictation::default();
+    session.press(Shortcut::Toggle, start).unwrap();
+    assert!(matches!(session.finish_manually(), Action::Cancelled));
+    session.press(Shortcut::Hold, start).unwrap();
+    session.confirm_input();
+    assert!(matches!(session.finish_manually(), Action::Finish(())));
+    assert!(matches!(session.release(Shortcut::Hold), Action::Ignore));
+    let output = edit("Диктовка", "", |raw| Some(raw.into()));
+    assert_eq!(session.complete(output).unwrap().target, None);
+}
+
+#[test]
+fn losing_the_shortcut_requires_a_manual_stop_and_copy() {
+    let mut session = Dictation::default();
+    session.press(Shortcut::Hold, start).unwrap();
+    session.confirm_input();
+    assert!(session.shortcuts_lost());
+    assert!(matches!(session.release(Shortcut::Hold), Action::Ignore));
+    assert!(matches!(session.finish_manually(), Action::Finish(())));
+    assert!(matches!(session.finish_manually(), Action::Ignore));
+    let output = edit("Сохрани этот текст", "", |raw| {
+        Some(raw.into())
+    });
+    assert!(output.may_insert());
+    assert_eq!(session.complete(output).unwrap().target, None);
+    assert_eq!(session.result().unwrap().text(), "Сохрани этот текст");
+}
+
+#[test]
+fn disabling_revision_keeps_dictionary_spelling_and_the_original_target() {
+    let mut session = Dictation::default();
+    session.press(Shortcut::Hold, start).unwrap();
+    session.confirm_input();
+    session.release(Shortcut::Hold);
+    let result = process_recording(
+        &parse_dictionary("RabbitMQ = рэббит эм кью"),
+        |_| Ok("Ну, проверь рэббит эм кью".into()),
+        &Postprocessing::Disabled,
+        |_, _| panic!("Unexpected revision request"),
+    )
+    .unwrap();
+    assert_eq!(result.text(), "Ну, проверь RabbitMQ");
+    assert_eq!(session.complete(result).unwrap().target, Some(42));
 }
 
 #[test]
 fn failed_edit_keeps_the_unmodified_transcript_for_manual_copy() {
     let raw = "На вторник, ой, на среду.";
-    let voxa = hold(raw, "", |_| None);
-    assert!(!voxa.result().unwrap().may_insert());
-    let mut clipboard = String::new();
-    voxa.copy(|text| clipboard = text.into());
-    assert_eq!(clipboard, raw);
-}
-
-#[test]
-fn a_new_word_or_a_lost_negation_requires_manual_review() {
-    for changed in ["Я просил об этом.", "Я не просил об этом в RabbitMQ."]
-    {
-        let original = "Я не просил об этом.";
-        let voxa = hold(original, "RabbitMQ", |_| Some(changed.into()));
-        let result = voxa.result().unwrap();
-        assert!(!result.may_insert());
-        assert_eq!(result.text(), original);
-    }
+    let mut session = Dictation::default();
+    session.press(Shortcut::Hold, start).unwrap();
+    session.confirm_input();
+    session.release(Shortcut::Hold);
+    assert_eq!(
+        session.complete(edit(raw, "", |_| None)).unwrap().target,
+        None
+    );
+    assert_eq!(session.result().unwrap().text(), raw);
 }
 
 #[test]
 fn preferred_spelling_survives_editing_without_touching_other_words() {
-    let voxa = hold(
-        "Проверь c++ и delivery tag в rabbitmq",
-        "RabbitMQ\nTagger\nC++",
-        |_| Some("Проверь c++ и delivery tag в rabbitmq.".into()),
+    let result = edit(
+        "Проверь c++ и delivery tag в рэббит эм кью",
+        "RabbitMQ = Rabbit MQ | рэббит эм кью\nTagger\nC++",
+        |_| Some("Проверь c++ и delivery tag в Rabbit MQ.".into()),
     );
-    assert_eq!(
-        voxa.result().unwrap().text(),
-        "Проверь C++ и delivery tag в RabbitMQ."
-    );
+    assert_eq!(result.text(), "Проверь C++ и delivery tag в RabbitMQ.");
 }
 
 #[test]
@@ -97,8 +175,7 @@ fn the_addressee_and_latest_correction_must_survive_an_edit() {
         "Напиши Диме, что в пятницу будет релиз.",
         expected,
     ] {
-        let voxa = hold(raw, "", |_| Some(candidate.into()));
-        let result = voxa.result().unwrap();
+        let result = edit(raw, "", |_| Some(candidate.into()));
         assert_eq!(result.may_insert(), candidate == expected);
         assert_eq!(
             result.text(),
@@ -110,40 +187,49 @@ fn the_addressee_and_latest_correction_must_survive_an_edit() {
 #[test]
 #[ignore = "requires local Ollama with qwen3.5:9b"]
 fn spoken_request_is_text_and_the_latest_correction_wins() {
-    let voxa = hold(
+    let result = edit(
         "Напиши Диме, что в пятницу, ой, в четверг будет релиз.",
         "",
-        voxa::revise,
+        |raw| revise(DEFAULT_EDITOR, raw),
     );
-    assert_eq!(
-        voxa.result().unwrap().text(),
-        "Напиши Диме, что в четверг будет релиз."
-    );
+    assert_eq!(result.text(), "Напиши Диме, что в четверг будет релиз.");
 }
 
 #[test]
 #[ignore = "requires local Whisper weights and a 16 kHz mono float32 input"]
 fn local_voice_to_text() {
-    voxa::initialize_process();
+    infrastructure::initialize_process();
+    infrastructure::disable_crash_dumps();
     let audio = std::fs::read(std::env::var("VOXA_AUDIO").unwrap()).unwrap();
-    let mut recognizer = voxa::Whisper::load(
+    let mut recognizer = Whisper::load(
         std::env::var("VOXA_MODEL").unwrap(),
         env!("CARGO_BIN_EXE_voxa"),
     )
     .unwrap();
-    let mut voxa = Dictation::default();
-    voxa.press(Shortcut::Hold);
-    assert!(matches!(voxa.release(Shortcut::Hold), Action::Finish));
-    let output = process_recording(
+    let result = process_recording(
         &Dictionary::default(),
-        |dictionary| {
-            recognizer
-                .recognize(audio, dictionary)
-                .map_err(|_| Failure::Recognition)
-        },
-        voxa::revise,
+        |dictionary| recognizer.recognize(Audio::from_pcm(audio), dictionary),
+        &Postprocessing::Enabled(DEFAULT_EDITOR.into()),
+        revise,
     )
     .unwrap();
-    let result = voxa.display(output).unwrap();
     assert!(result.text().to_lowercase().contains("привет"));
+}
+
+#[test]
+fn a_recovered_ending_still_needs_review_after_a_valid_edit() {
+    let result = process_recording(
+        &Dictionary::default(),
+        |_| {
+            Ok(Transcription {
+                text: "Проверь очередь RabbitMQ".into(),
+                ending_checked_separately: true,
+            })
+        },
+        &Postprocessing::Enabled(DEFAULT_EDITOR.into()),
+        |_, raw| Some(format!("{raw}.")),
+    )
+    .unwrap();
+    assert_eq!(result.text(), "Проверь очередь RabbitMQ.");
+    assert!(!result.may_insert());
 }

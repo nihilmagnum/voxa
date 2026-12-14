@@ -1,0 +1,192 @@
+@define-color ink @theme_fg_color;
+@define-color muted mix(@theme_fg_color, @theme_bg_color, 0.25);
+@define-color jade mix(#00bc96, @ink, 0.38);
+@define-color coral mix(#fa524c, @ink, 0.25);
+@define-color line alpha(@ink, 0.10);
+@define-color card shade(@theme_bg_color, 1.16);
+
+window.voxa {
+  background-color: mix(@theme_bg_color, #317c71, 0.035);
+  color: @ink;
+}
+.voxa headerbar {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  min-height: 52px;
+  padding: 0 10px 0 18px;
+}
+.voxa .brand {
+  font-size: 1.3em;
+  font-weight: 800;
+  letter-spacing: -0.5px;
+}
+.voxa .local {
+  color: @muted;
+  font-size: 0.89em;
+  font-weight: 500;
+  margin-right: 12px;
+}
+.voxa .panel { margin: 0 26px 26px; }
+.voxa .stage { margin: 10px 0 12px; }
+.voxa .accent { color: @jade; }
+.voxa .microphone {
+  min-height: 80px;
+  min-width: 80px;
+  -gtk-icon-size: 36px;
+  padding: 0;
+  color: inherit;
+  -gtk-icon-shadow: none;
+  border-radius: 50%;
+  border: 1px solid alpha(@jade, 0.25);
+  background: alpha(@jade, 0.13);
+  box-shadow: 0 0 0 8px alpha(@jade, 0.06), 0 0 0 16px alpha(@jade, 0.03);
+}
+.voxa .caption.warning, .voxa .warning { color: mix(#e89018, @ink, 0.22); }
+.voxa .warning .microphone {
+  background: alpha(currentColor, 0.10);
+  border-color: alpha(currentColor, 0.25);
+  box-shadow: none;
+}
+.voxa .recording { color: @coral; }
+.voxa .recording .microphone {
+  border-color: alpha(@coral, 0.25);
+  background: alpha(@coral, 0.12);
+  box-shadow: 0 0 0 8px alpha(@coral, 0.06), 0 0 0 16px alpha(@coral, 0.03);
+}
+.voxa button.microphone:hover {
+  border-color: alpha(currentColor, 0.6);
+  background: alpha(currentColor, 0.22);
+}
+.voxa button.microphone:active { background: alpha(currentColor, 0.32); }
+.voxa spinner {
+  min-width: 40px;
+  min-height: 40px;
+  margin-bottom: 12px;
+}
+.voxa .headline {
+  font-size: 1.78em;
+  font-weight: 750;
+  letter-spacing: -0.6px;
+}
+.voxa .subtle, .voxa .caption { color: @muted; }
+.voxa .surface {
+  color: @ink;
+  background: @card;
+  border: 1px solid alpha(@ink, 0.08);
+  border-radius: 16px;
+  box-shadow: 0 2px 4px alpha(black, 0.045);
+}
+.voxa .shortcut-row, .voxa button.settings-row {
+  padding: 0 18px;
+  min-height: 58px;
+  font-weight: 500;
+}
+.voxa .surface separator {
+  background: @line;
+  margin: 0 18px;
+  min-height: 1px;
+}
+.voxa button.shortcut-settings {
+  color: @jade;
+  font-weight: 650;
+  min-height: 40px;
+  padding: 0 12px;
+  border: none;
+  border-top: 1px solid @line;
+  border-radius: 0 0 15px 15px;
+  background: transparent;
+  box-shadow: none;
+  text-shadow: none;
+  -gtk-icon-shadow: none;
+}
+.voxa button.shortcut-settings:hover { background: alpha(@jade, 0.08); }
+.voxa .keycap {
+  min-width: 1.1em;
+  min-height: 1.9em;
+  padding: 0 7px;
+  font-weight: 650;
+  font-size: 0.91em;
+  background: mix(@card, @ink, 0.05);
+  border: 1px solid alpha(@ink, 0.12);
+  border-bottom-width: 2px;
+  border-radius: 7px;
+}
+.voxa button.settings-row {
+  color: @ink;
+  border-radius: 15px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.voxa button.settings-row:hover { background: alpha(@ink, 0.05); }
+.voxa .page-title { font-size: 1.4em; font-weight: 720; }
+.voxa .caption { font-size: 0.93em; }
+.voxa .example { font-family: monospace; font-size: 0.9em; }
+.voxa .terms {
+  border: 1px solid alpha(@ink, 0.19);
+  border-radius: 10px;
+}
+.voxa .terms:focus-within { border-color: @jade; box-shadow: 0 0 0 1px @jade; }
+.voxa .terms textview, .voxa .terms text {
+  border-radius: 10px;
+  background: @theme_base_color;
+}
+.voxa .result {
+  font-size: 1.13em;
+  margin: 16px 18px;
+}
+.voxa button.primary, .voxa button.stop {
+  font-weight: 650;
+  min-height: 36px;
+  border: 0;
+  border-radius: 10px;
+  background: #007b65;
+  color: white;
+  padding: 0 16px;
+  box-shadow: none;
+  text-shadow: none;
+  -gtk-icon-shadow: none;
+}
+.voxa .transcript-actions { margin: 0 12px 12px; }
+.voxa button.new-recording {
+  font-weight: 650;
+  color: @jade;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: none;
+  background: alpha(@jade, 0.1);
+  box-shadow: none;
+  text-shadow: none;
+  -gtk-icon-shadow: none;
+}
+.voxa button.new-recording:hover { background: alpha(@jade, 0.18); }
+.voxa button.stop { margin-top: 8px; background: #c83440; }
+.voxa button.primary:hover { background: #008971; }
+.voxa button.stop:hover { background: #d33f4b; }
+.voxa button.primary:active, .voxa button.stop:active { filter: brightness(0.9); }
+.voxa button:disabled { opacity: 0.5; }
+.voxa .model-tabs button {
+  min-height: 34px;
+  font-weight: 600;
+  box-shadow: none;
+  border-color: @line;
+  background: @card;
+  color: @muted;
+  text-shadow: none;
+}
+.voxa .model-tabs button:checked, .voxa switch.revision:checked {
+  background: #007b65;
+  color: white;
+}
+.voxa .model-row { padding: 0 14px; min-height: 54px; font-weight: 550; }
+.voxa .model-row button { min-width: 90px; min-height: 34px; padding: 0 10px; }
+.voxa button.selected-model:disabled {
+  color: @jade;
+  font-weight: 650;
+  opacity: 1;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  text-shadow: none;
+}

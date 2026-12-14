@@ -1,30 +1,33 @@
 use std::{env, fs, time::Instant};
-use voxa::{Action, Dictation, Dictionary, Failure, Shortcut, Whisper, process_recording, revise};
+use voxa::{
+    application::{DEFAULT_EDITOR, Postprocessing, parse_dictionary, process_recording},
+    infrastructure::{self, Audio, Whisper, revise},
+};
 
 fn main() {
-    voxa::initialize_process();
+    infrastructure::initialize_process();
+    infrastructure::disable_crash_dumps();
     let mut recognizer =
         Whisper::load(env::var("VOXA_MODEL").unwrap(), env::current_exe().unwrap()).unwrap();
-    let mut voxa = Dictation::default();
-    let dictionary = Dictionary::from_lines(&env::var("VOXA_TERMS").unwrap_or_default());
+    let dictionary = parse_dictionary(&env::var("VOXA_TERMS").unwrap_or_default());
     for file in env::args().skip(1) {
-        voxa.press(Shortcut::Hold);
         let audio = fs::read(&file).unwrap();
         let start = Instant::now();
-        assert!(matches!(voxa.release(Shortcut::Hold), Action::Finish));
-        let output = process_recording(
+        let result = process_recording(
             &dictionary,
             |terms| {
-                let text = recognizer
-                    .recognize(audio, terms)
-                    .map_err(|_| Failure::Recognition)?;
-                println!("{file}\tASR\t{:.2}\t{text}", start.elapsed().as_secs_f32());
-                Ok(text)
+                let transcript = recognizer.recognize(Audio::from_pcm(audio), terms)?;
+                println!(
+                    "{file}\tASR\t{:.2}\t{}",
+                    start.elapsed().as_secs_f32(),
+                    transcript.text
+                );
+                Ok(transcript)
             },
+            &Postprocessing::Enabled(DEFAULT_EDITOR.into()),
             revise,
         )
         .unwrap();
-        let result = voxa.display(output).unwrap();
         println!(
             "{file}\t{:.2}\t{}\t{}",
             start.elapsed().as_secs_f32(),

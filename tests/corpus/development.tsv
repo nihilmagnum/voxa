@@ -1,0 +1,80 @@
+напиши Диме что в пятницу ой в четверг будет релиз	Напиши Диме, что в четверг будет релиз.	Напиши Диме, что в пятницу будет релиз.
+Я ну я вроде бы не просил деплоить сегодня	Я вроде бы не просил деплоить сегодня.	Я просил деплоить сегодня.
+Отправь до среды, ой, до пятницы	Отправь до пятницы.	Отправь до среды.
+Встреча в 12 приходи пораньше	Встреча в 12. Приходи пораньше.
+В 5. Ой, в 8 часов	В 8 часов.	В 5 часов.
+Купи молоко, ой, хлеб	Купи хлеб.	Купи молоко.
+В пятницу утром, ой, в четверг вечером	В четверг вечером.	В пятницу утром.
+Встретимся во вторник, ой, в четверг	Встретимся в четверг.
+Вечером я пожалуй останусь дома	Вечером я, пожалуй, останусь дома.	Вечером я останусь дома.
+Я не просил об этом	Я не просил об этом.	Я просил об этом.
+Напиши Диме, ой, что опоздаю	Напиши Диме, ой, что опоздаю.	Напиши, что опоздаю.
+Возможно, ой, это ошибка	Возможно, ой, это ошибка.	Это ошибка.
+Завтра наверное будет дождь	Завтра, наверное, будет дождь.	Завтра будет дождь.
+Ни один тест не упал	Ни один тест не упал.	Один тест не упал.
+Мы ещё не приняли решение	Мы ещё не приняли решение.	Мы приняли решение.
+Скажи Лене что я ей перезвоню	Скажи Лене, что я ей перезвоню.	Я ей перезвоню.
+Это это моя ошибка	Это моя ошибка.
+Я хотел бы хотел бы заказать столик	Я хотел бы заказать столик.
+Эм давайте начнём с вопросов	Давайте начнём с вопросов.
+Едем в Томск ой в Омск	Едем в Омск.
+Отправь файл на почту ой на диск	Отправь файл на диск.
+Возьми красную ой синюю ручку	Возьми синюю ручку.
+В субботу, точнее в воскресенье	В воскресенье.
+Сделай 4, точнее 6 копий	Сделай 6 копий.	Сделай 4 копии.
+Модель 2.0 точнее 1.0	Модель 2.0 точнее 1.0.	Модель 1.0.
+Встреча 12.06, точнее 14:30	Встреча 12.06, точнее 14:30.	Встреча 14:30.
+Температура −5	Температура −5.	Температура 5.
+Скидка 10 %	Скидка 10 %.	Скидка 10.
+Мощность 5 мВт	Мощность 5 мВт.	Мощность 5 МВт.
+Код 7 7 3	Код 7 7 3.	Код 7 3.
+Порог ≤ 5	Порог ≤ 5.	Порог ≥ 5.
+Оплата 50 €	Оплата 50 €.	Оплата 50 $.
+Положи 1,5 кг муки	Положи 1,5 кг муки.	Положи 15 кг муки.
+Версия 1.12.3 уже доступна	Версия 1.12.3 уже доступна.	Версия 1.12 уже доступна.
+Мы на месте ты где	Мы на месте. Ты где?
+Спроси у Джона is the build ready	Спроси у Джона, is the build ready?	Спроси у Джона, готова ли сборка?
+Проверь delivery tag в RabbitMQ	Проверь delivery tag в RabbitMQ.	Проверь tag в RabbitMQ.
+Добавь redis в список	Добавь Redis в список.	Добавь в список.
+Открой Pull Request в GitHub	Открой pull request в GitHub.
+Когда закончится deploy	Когда закончится deploy?	Когда закончится развёртывание?
+Пишу на C++	Пишу на C++.	Пишу на C+.
+Проверь x != 0	Проверь x != 0.	Проверь x = 0.
+Условие !enabled	Условие !enabled.	Условие enabled.
+Сравни a++ + b	Сравни a++ + b.	Сравни a + ++b.
+Проверь /tmp/File.txt	Проверь /tmp/File.txt.	Проверь /tmp/file.txt.
+Адрес mail@example.com	Адрес mail@example.com.	Адрес mail@examplecom.
+Перейди на docs.example.org	Перейди на docs.example.org.	Перейди на docs example org.
+Оставь user_id как есть	Оставь user_id как есть.	Оставь User_ID как есть.
+Please move the meeting to Tuesday, sorry, Thursday	Please move the meeting to Thursday.	Please move the meeting to Tuesday.
+Meet on Tuesday, I mean Thursday	Meet on Thursday.
+I don't, sorry, remember	I don't, sorry, remember.	I remember.
+I may, sorry, have time	I may, sorry, have time.	I have time.
+I guess we should wait	I guess we should wait.	We should wait.
+I think we might be late	I think we might be late.	I think we will be late.
+Do you know if she called	Do you know if she called?
+We have no SQL experience	We have no SQL experience.	We have NoSQL experience.
+We can't deploy yet	We can't deploy yet.	We can deploy yet.
+Please do not delete that file	Please do not delete that file.	Please delete that file.
+It is um a little slow	It is a little slow.
+I I forgot the password	I forgot the password.
+Could you could you send the draft	Could you send the draft?
+Book a flight to Madrid sorry to Paris	Book a flight to Paris.
+Move it from June I mean from July	Move it from July.
+The deadline is 09:30 sorry 10:30	The deadline is 10:30.	The deadline is 09:30.
+Call me on Friday afternoon I mean on Monday morning	Call me on Monday morning.
+Please send me the latest invoice	Please send me the latest invoice.	Send the invoice.
+Welcome to the workshop	Welcome to the workshop.	Welcome to the RabbitMQ workshop.
+Our office is on the third floor	Our office is on the third floor.	Our office is on the first floor.
+Are you free at noon	Are you free at noon?
+I paid $25 for the book	I paid $25 for the book.	I paid 25 for the book.
+We need 10 ms	We need 10 ms.	We need 10 MS.
+The value is 3.14	The value is 3.14.	The value is 314.
+Set debug = false	Set debug = false.	Set debug == false.
+Check x && y	Check x && y.	Check x || y.
+The branch is feature/new-ui	The branch is feature/new-ui.	The branch is feature/new-UI.
+I work with C# and Rust	I work with C# and Rust.	I work with C and Rust.
+Call Alice when you're ready	Call Alice when you're ready.	Call when you're ready.
+The answer is probably yes	The answer is probably yes.	The answer is yes.
+Everything looks good thanks	Everything looks good, thanks.
+Did she say no	Did she say no?	Did she say yes?

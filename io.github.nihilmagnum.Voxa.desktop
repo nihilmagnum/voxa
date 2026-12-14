@@ -4,6 +4,6 @@ Name=Voxa
 Comment=Local voice dictation
 Comment[ru]=Локальный голосовой ввод
 Exec=voxa
-Icon=audio-input-microphone
+Icon=io.github.nihilmagnum.Voxa
 Categories=Utility;Accessibility;
 Terminal=false

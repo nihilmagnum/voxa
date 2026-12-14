@@ -1,3 +1,6 @@
+use super::Audio;
+use crate::application::Transcription;
+use serde::{Deserialize, Serialize};
 use std::{
     env,
     ffi::OsStr,
@@ -7,6 +10,12 @@ use std::{
 use whisper_rs::{WhisperContext, WhisperContextParameters};
 
 const WORKER: &str = "--gpu-worker";
+
+#[derive(Serialize, Deserialize)]
+struct Request {
+    audio_bytes: usize,
+    context: String,
+}
 
 // Ошибки выделения памяти Vulkan могут завершить процесс внутри ggml.
 // До ответа рабочего процесса исходная запись остаётся у вызывающей стороны.
@@ -32,10 +41,14 @@ impl Worker {
         Ok(worker)
     }
 
-    pub fn transcribe(&mut self, audio: &[u8], context: &str) -> io::Result<String> {
+    pub fn transcribe(&mut self, audio: &Audio, context: String) -> io::Result<Transcription> {
         let input = self.child.stdin.as_mut().unwrap();
-        writeln!(input, "{}", serde_json::to_string(&(audio.len(), context))?)?;
-        input.write_all(audio)?;
+        let header = Request {
+            audio_bytes: audio.bytes().len(),
+            context,
+        };
+        writeln!(input, "{}", serde_json::to_string(&header)?)?;
+        input.write_all(audio.bytes())?;
         let mut reply = String::new();
         self.replies.read_line(&mut reply)?;
         Ok(serde_json::from_str(&reply)?)
@@ -44,14 +57,14 @@ impl Worker {
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        super::child::terminate(&mut self.child);
     }
 }
 
 pub(crate) fn run_if_requested() {
     let mut args = env::args().skip(1);
     if args.next().as_deref() == Some(WORKER) {
+        super::disable_crash_dumps();
         let success = args.next().is_some_and(|path| serve(&path).is_ok());
         process::exit(if success { 0 } else { 1 });
     }
@@ -76,11 +89,11 @@ fn serve(path: &str) -> Result<(), Box<dyn std::error::Error>> {
     let mut input = io::stdin().lock();
     let mut header = String::new();
     while input.read_line(&mut header)? != 0 {
-        let (size, context): (usize, String) = serde_json::from_str(&header)?;
+        let request: Request = serde_json::from_str(&header)?;
         header.clear();
-        let mut audio = vec![0; size];
+        let mut audio = vec![0; request.audio_bytes];
         input.read_exact(&mut audio)?;
-        let text = crate::speech::decode(&model, state, audio, &context)?;
+        let text = super::speech::decode(&model, state, Audio::from_pcm(audio), &request.context)?;
         // Резервируем рабочую память до загрузки Ollama, освобождая данные прошлой записи.
         state = model.create_state()?;
         println!("{}", serde_json::to_string(&text)?);

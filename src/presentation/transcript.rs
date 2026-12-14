@@ -1,0 +1,92 @@
+use gtk::{glib, prelude::*};
+use voxa::application::Event;
+
+pub struct Transcript {
+    panel: gtk::Box,
+    result: gtk::Label,
+    copy: gtk::Label,
+}
+
+impl Transcript {
+    pub fn new(
+        panel: &gtk::Box,
+        events: async_channel::Sender<Event>,
+        finish: Option<&gtk::Button>,
+    ) -> Self {
+        let transcript = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        transcript.add_css_class("surface");
+        let result = gtk::Label::builder()
+            .xalign(0.)
+            .yalign(0.)
+            .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
+            .build();
+        result.add_css_class("result");
+        let scroll = gtk::ScrolledWindow::builder()
+            .vexpand(true)
+            .min_content_height(105)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .child(&result)
+            .build();
+        transcript.append(&scroll);
+        let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        actions.add_css_class("transcript-actions");
+        if let Some(finish) = finish {
+            let start = super::button(
+                "audio-input-microphone-symbolic",
+                &gtk::Label::new(Some("Новая запись")),
+                "new-recording",
+            );
+            let start_events = events.clone();
+            start.connect_clicked(move |_| {
+                let _ = start_events.try_send(Event::StartManually);
+            });
+            finish
+                .bind_property("visible", &start, "visible")
+                .invert_boolean()
+                .sync_create()
+                .build();
+            actions.append(&start);
+        }
+        let copy = gtk::Label::new(Some("Копировать"));
+        let copy_button = super::button("edit-copy-symbolic", &copy, "primary");
+        copy_button.connect_clicked(move |_| {
+            let _ = events.try_send(Event::Copy);
+        });
+        copy_button.set_halign(gtk::Align::End);
+        copy_button.set_hexpand(true);
+        actions.append(&copy_button);
+        transcript.append(&actions);
+        transcript.set_visible(false);
+        panel.append(&transcript);
+
+        Self {
+            panel: transcript,
+            result,
+            copy,
+        }
+    }
+
+    pub fn show(&self, text: &str) {
+        self.copy.set_text("Копировать");
+        self.result.set_text(text);
+        self.panel.set_visible(true);
+    }
+
+    pub fn clear(&self) {
+        self.panel.set_visible(false);
+        self.result.set_text("");
+    }
+
+    pub fn visible(&self) -> bool {
+        self.panel.get_visible()
+    }
+
+    pub fn copied(&self) {
+        self.copy.set_text("Скопировано");
+        let label = self.copy.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_secs(2), move || {
+            label.set_text("Копировать")
+        });
+    }
+}
