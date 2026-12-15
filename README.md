@@ -13,6 +13,16 @@ Dictate into a text field on **GNOME Wayland**. Voxa transcribes speech on your 
 - Optionally clean up punctuation, hesitations and spoken corrections. Use local Ollama, OpenAI, Claude or a custom OpenAI-compatible server.
 - Work offline after downloading the local models. A CPU is enough. Vulkan acceleration is enabled in the default build.
 
+## Install on Ubuntu 26.04 (amd64)
+
+Download the `.deb` and `SHA256SUMS` from the same [GitHub release](https://github.com/nihilmagnum/voxa/releases). In a directory containing just these two files, run
+
+```sh
+sha256sum --check SHA256SUMS && sudo apt install ./voxa_*_amd64.deb
+```
+
+If you previously ran `make install`, quit Voxa with **Ctrl+Q** and run `make uninstall` from the checkout first. Otherwise GNOME may start the old copy. Re-enable **Start at login** if needed.
+
 ## Install from source
 
 Voxa targets Linux with GNOME on Wayland. You need [Rust and Cargo](https://rustup.rs/) 1.93 or later, GTK 4 and a microphone accessible through PulseAudio or PipeWire's PulseAudio service. The floating recording controls use XWayland.
@@ -77,7 +87,7 @@ See the [user guide](docs/usage.md) for dictionary examples, server configuratio
 
 Run `make check` for formatting, Clippy, desktop entry validation and tests with and without Vulkan. The [contributing guide](CONTRIBUTING.md) covers model tests and desktop checks. Report bugs in [Issues](https://github.com/nihilmagnum/voxa/issues). Follow the [security policy](SECURITY.md) for sensitive reports.
 
-To uninstall, quit Voxa and run `make uninstall` from the checkout. This also removes the login entry. It leaves your models, settings and keys in place. Remove saved keys from the app first if you no longer need them.
+To uninstall, disable **Start at login** and quit Voxa. Run `sudo apt remove voxa` for the package or `make uninstall` from the checkout for a source installation. Both leave your models, settings and keys in place. Remove saved keys from the app first if you no longer need them.
 
 ## License
 

@@ -16,6 +16,18 @@ make check
 
 For interactive testing, use `make install` to register the desktop entry with GNOME. This replaces any existing per-user Voxa executable and launcher. Quit the running app with **Ctrl+Q** before testing another build. Start `cargo run --locked -- --probe` to test inserting a fixed phrase into a disposable field without recording.
 
+## Package and release
+
+To reproduce the Ubuntu 26.04 amd64 package locally, install `jq` and `dpkg-dev` alongside the Vulkan build dependencies. From a Git checkout, run
+
+```sh
+cargo install cargo-deb --version 3.8.0 --locked
+deb=$(bash scripts/package-deb.sh)
+apt-get --simulate install "$deb"
+```
+
+To publish a release, update the version in `Cargo.toml`, refresh `Cargo.lock` with `cargo check` and commit both files. Tag the release commit with `v` followed by that version (for example, `v0.1.0`). Pushing the tag triggers [Release](.github/workflows/release.yml). It checks the version, runs `make check`, builds the package and verifies that APT can resolve its dependencies. A separate job publishes the `.deb` and `SHA256SUMS` to GitHub Releases. Pushes to `main` and pull requests only run checks.
+
 ## Test with local models
 
 Two tests are ignored by default. They use local Ollama with `qwen3.5:9b` and a Whisper model. Provide a synthetic recording containing “привет” as mono 16 kHz little-endian float32 PCM without a container header.

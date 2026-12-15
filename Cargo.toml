@@ -10,6 +10,26 @@ readme = "README.md"
 keywords = ["dictation", "whisper", "gnome", "wayland", "speech-to-text"]
 categories = ["accessibility", "multimedia::audio"]
 
+[package.metadata.deb]
+maintainer = "nihilmagnum <nihilmagnum@users.noreply.github.com>"
+section = "utils"
+extended-description = """\
+Transcribe speech locally with Whisper and insert the result in the focused application. \
+Voxa supports global shortcuts, a personal dictionary and optional text editing."""
+copyright = "2026 nihilmagnum"
+license-file = ["LICENSE", "0"]
+depends = "$auto, pulseaudio-utils, ibus, python3-gi, gir1.2-ibus-1.0, libsecret-tools, xwayland"
+assets = [
+    ["target/release/voxa", "usr/bin/", "755"],
+    ["io.github.nihilmagnum.Voxa.desktop", "usr/share/applications/", "644"],
+    ["io.github.nihilmagnum.Voxa.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["README.md", "usr/share/doc/voxa/", "644"],
+    ["README.ru.md", "usr/share/doc/voxa/", "644"],
+    ["THIRD_PARTY.md", "usr/share/doc/voxa/", "644"],
+    ["docs/licenses/whisper.cpp.txt", "usr/share/doc/voxa/", "644"],
+    ["target/dependency-licenses.txt", "usr/share/doc/voxa/", "644"],
+]
+
 [features]
 default = ["vulkan"]
 vulkan = ["whisper-rs/vulkan", "whisper-rs/raw-api"]
