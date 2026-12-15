@@ -1,3 +1,26 @@
 /target/
+/.scratch/
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+/.idea/
+/.vscode/
+__pycache__/
+
+# Local profiles, recordings and model weights
+/models.json
+/dictionary.json
+/dictionary.txt
+*.raw
+*.pcm
+*.wav
+*.flac
+*.ogg
+*.mp3
 *.bin
 *.gguf
+*.safetensors
+*.onnx
+*.log

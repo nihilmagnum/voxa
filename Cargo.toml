@@ -2,6 +2,13 @@
 name = "voxa"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.93"
+description = "Voice dictation for GNOME Wayland with local Whisper transcription and optional text editing"
+license = "MIT"
+repository = "https://github.com/nihilmagnum/voxa"
+readme = "README.md"
+keywords = ["dictation", "whisper", "gnome", "wayland", "speech-to-text"]
+categories = ["accessibility", "multimedia::audio"]
 
 [features]
 default = ["vulkan"]

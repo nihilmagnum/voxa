@@ -1,83 +1,84 @@
 # Voxa
 
-Локальная диктовка на русском и английском для GNOME Wayland. Интерфейс на GTK4, распознавание через Whisper, по желанию бережная правка через локальную Ollama. Для записи нужен `parecord` и звуковой сервер PulseAudio или PipeWire с поддержкой PulseAudio.
+[Русский](README.ru.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT license](LICENSE)
 
-## Сборка
+Dictate into a text field on **GNOME Wayland**. Voxa transcribes speech on your computer with Whisper. Hold a shortcut to record, release it to insert the text, or use the microphone button to review and copy the result.
 
-Нужны Rust с Cargo, компилятор C++, CMake, Clang с libclang, pkg-config, заголовки GTK4, Vulkan и glslc. В Ubuntu зависимости сборки и записи можно установить так.
+<p align="center">
+  <img src="docs/images/voxa-en.png" width="480" alt="Voxa ready to record, with shortcut controls, model selection, personal dictionary and interface language">
+</p>
+
+- Speak English, Russian, or a mix of both. Choose the interface language independently.
+- Teach Voxa how to spell names and technical terms with a personal dictionary.
+- Optionally clean up punctuation, hesitations and spoken corrections. Use local Ollama, OpenAI, Claude or a custom OpenAI-compatible server.
+- Work offline after downloading the local models. A CPU is enough. Vulkan acceleration is enabled in the default build.
+
+## Install from source
+
+Voxa targets Linux with GNOME on Wayland. You need [Rust and Cargo](https://rustup.rs/) 1.93 or later, GTK 4 and a microphone accessible through PulseAudio or PipeWire's PulseAudio service. The floating recording controls use XWayland.
+
+On Ubuntu 26.04, run these commands to install the dependencies and build Voxa.
 
 ```sh
-sudo apt install build-essential cmake clang libclang-dev pkg-config libgtk-4-dev libvulkan-dev glslc pulseaudio-utils
-cargo build --release --locked
-```
-
-Для сборки без Vulkan добавьте `--no-default-features`. Переменная `VOXA_CPU=1` запускает распознавание на CPU и запрашивает у Ollama обработку на CPU.
-
-## Запуск
-
-Установите приложение вместе с записью меню. Она нужна GNOME для назначения горячих клавиш.
-
-```sh
-install -Dm755 target/release/voxa "$HOME/.local/bin/voxa"
-install -Dm644 io.github.nihilmagnum.Voxa.svg "$HOME/.local/share/icons/hicolor/scalable/apps/io.github.nihilmagnum.Voxa.svg"
-mkdir -p "$HOME/.local/share/applications"
-sed "s|^Exec=.*|Exec=$HOME/.local/bin/voxa|" io.github.nihilmagnum.Voxa.desktop \
-  > "$HOME/.local/share/applications/io.github.nihilmagnum.Voxa.desktop"
+sudo apt install git build-essential cmake clang libclang-dev pkg-config \
+  libgtk-4-dev libvulkan-dev glslc desktop-file-utils pulseaudio-utils \
+  ibus python3-gi gir1.2-ibus-1.0 libsecret-tools
+git clone https://github.com/nihilmagnum/voxa.git
+cd voxa
+make install
 "$HOME/.local/bin/voxa"
 ```
 
-## Модели
+Run `make install` as your normal user. It builds a release binary and installs the launcher and icon that GNOME uses for shortcut settings. To build without Vulkan, omit `libvulkan-dev` and `glslc` and run `make install CARGO_FLAGS=--no-default-features`.
 
-В главном окне нажмите **«Модели»**. У доступной для загрузки модели нажмите «Скачать», у установленной — «Выбрать». Выбор действует со следующей диктовки и сохраняется в `~/.config/voxa/models.json`. Для скачивания нужен интернет. С установленными моделями можно диктовать без сети.
+## Your first dictation
 
-- **Распознавание.** Voxa загружает многоязычные модели [Whisper](https://huggingface.co/ggerganov/whisper.cpp/tree/main) в `~/.local/share/voxa/` и проверяет размер и SHA-256. По умолчанию выбран Large v3. Можно использовать существующий файл или символическую ссылку с именем `ggml-large-v3.bin`. Если при запуске задан путь `VOXA_MODEL`, Voxa использует этот файл до выхода.
-- **Постобработка.** Для бережной правки запустите локальную Ollama на `127.0.0.1:11434`. Выберите установленную локальную текстовую модель или скачайте [Qwen 3.5](https://ollama.com/library/qwen3.5/tags). По умолчанию правка включена и выбрана `qwen3.5:9b`. Веса хранит Ollama.
-- **Без правки.** Выключите «Бережная правка в Ollama». Voxa применит личный словарь к расшифровке Whisper. Автовставка работает с прежними проверками исходного поля. Ollama в этом режиме не нужна.
+1. **Switch to English** with the **English** button at the bottom of the main window. The initial language is Russian.
+2. Open **Models → Speech recognition**. Download a multilingual Whisper model and select it. Large v3 is the default selection. Model weights are downloaded separately.
+3. For a first run with Whisper alone, turn off **Models → Post-processing → Gentle editing**. The personal dictionary still works.
+4. Click the microphone, say a short sentence, then click **Stop recording**. Select part of the result and press **Ctrl+C**, or click **Copy** for the whole text.
 
-Если Voxa не может прочитать `models.json`, она сохраняет файл без изменений и отключает правку и автовставку. С установленной Large v3 или моделью из `VOXA_MODEL` можно получить расшифровку для ручного копирования. После восстановления файла перезапустите Voxa.
+To dictate directly into another app, approve the shortcuts in GNOME, place the cursor in a blank text field and leave the focus there until insertion completes.
 
-## Диктовка
+| Control | Action |
+| --- | --- |
+| Hold **Ctrl+Alt+V** | Record while held and finish on release |
+| Press **Ctrl+Alt+B** | Press once to start and again when you finish speaking |
+| **×** or **✓** on the floating panel | Discard the recording or finish it |
 
-**Мышью** нажмите на микрофон в окне Voxa. Чтобы закончить, нажмите на красный квадрат или «Завершить запись». Текст останется в окне с кнопками «Копировать» и «Новая запись». Этот способ работает и без горячих клавиш.
+These are suggested bindings. Check the actual shortcuts in the window or use **Change keyboard shortcuts**. If the field changes or Voxa cannot confirm it, copy the result manually.
 
-**Для диктовки в другое приложение** разрешите горячие клавиши в диалоге GNOME. Voxa предлагает **Ctrl+Alt+V** для удержания и **Ctrl+Alt+B** для начала и завершения двумя нажатиями. Фактические сочетания показывает окно. Кнопка «Завершить запись» доступна с момента подключения микрофона. Если портал закроет сеанс или перестанет работать во время диктовки по горячей клавише, Voxa откроет окно с этой кнопкой. После завершения кнопкой результат доступен для ручного копирования.
+Closing the window cancels an active recording and keeps shortcuts available. Use the **☰** menu to enable **Start at login** or quit Voxa completely (**Ctrl+Q**).
 
-**Чтобы изменить горячие клавиши**, нажмите «Изменить горячие клавиши» под списком сочетаний. В открывшихся настройках Voxa выберите «Глобальные комбинации клавиш» и нажмите на карандаш рядом с нужным действием. GNOME сохранит изменения, а Voxa сразу покажет новые сочетания. Если вы закрыли первый диалог без подтверждения, нажмите «Настроить горячие клавиши».
+## Models and editing
 
-После запуска переведите фокус в нужное поле. В многострочном редакторе с доступным прямым вводом Voxa вставит текст через AT-SPI, если поле было в фокусе до нажатия и оставалось в фокусе до вставки. При смене поля, неопределённом времени нажатия и в однострочных полях используйте «Копировать». Режим `voxa --probe` позволяет проверить вставку фразы «Проверка Voxa» без микрофона и моделей. Перед проверкой закройте обычное окно Voxa.
+Open **Models → Post-processing** and enable **Gentle editing** to select an editor. The header shows where editing takes place. A selection made after recording starts cannot redirect that recording.
 
-Откройте «Личный словарь» внизу главного окна. Укажите по одному имени или термину на строку. Простая запись `RabbitMQ` задаёт регистр. Чтобы разрешить другие варианты произношения и написания, добавьте их явно.
+| Editor | Setup |
+| --- | --- |
+| Ollama (default) | Start [Ollama](https://ollama.com/) on `127.0.0.1:11434`. Download and select a local text model. The default is `qwen3.5:9b`. |
+| OpenAI or Claude | Connect with a provider API key and select a model. API charges may apply. |
+| Custom API | Enter a base URL such as `http://127.0.0.1:11434/v1` and an optional Bearer key. Load models or enter an ID manually. The server must support `POST /chat/completions`. |
 
-```text
-RabbitMQ = Rabbit MQ | рэббит эм кью
-NoSQL
-```
+Voxa refreshes the [Whisper](https://huggingface.co/ggerganov/whisper.cpp/tree/main) and [Ollama](https://ollama.kinduff.com/) catalogs when you open their tabs if the cached lists are older than a day. Downloads and model changes require your action. Model weights have their own licenses.
 
-Запись `NoSQL` оставит слова `no SQL` раздельными. Для записей до 30 секунд предпочтительные написания служат подсказкой Whisper. Правила словаря действуют при любой длительности. Несохранённые изменения действуют до закрытия окна. «Сохранить» записывает словарь в `~/.config/voxa/dictionary.txt`. Если файл не удалось прочитать, сохранение отключено.
+For a spoken correction such as “Meet on Monday, sorry, Friday”, the editor can return “Meet on Friday.” Voxa checks the proposed edit against the transcript. If editing fails or the check rejects the edit, Voxa uses the transcript with dictionary substitutions. Check the result before sending it, especially for mixed-language phrases and numbers.
 
-Voxa держит запись в памяти до завершения распознавания. При сбое процесса Vulkan приложение повторяет распознавание на CPU. При включённой правке Voxa передаёт расшифровку локальной Ollama. При серверной ошибке HTTP 5xx Voxa один раз повторяет запрос на CPU, если этот режим ещё не задан. При сбое правки или недопустимом изменении текста доступна исходная расшифровка для ручного копирования. Предыдущий результат доступен до первого аудиоотсчёта новой диктовки. При ошибке подключения микрофона его можно скопировать.
+## Privacy and insertion
 
-Модель предлагает правку. Voxa проверяет её по исходной расшифровке. Разрешены изменения пунктуации, удаление запинок, повторов и явных оговорок. Например, «до среды, ой, до пятницы» можно сократить до «до пятницы». При потере отрицания, подмене чисел или изменении операторов Voxa оставляет исходный текст для ручной проверки. Ошибки самого распознавания могут сохраниться.
+- **Audio stays local.** Voxa keeps recordings in memory during processing and the latest result until the next recording begins or the app exits.
+- **Remote editing is optional.** A selected remote editor receives the transcript and editing instructions. The transcript may contain dictionary terms. Keys are stored in the GNOME keyring. Use HTTPS for remote servers. Loopback requests bypass system proxies.
+- **Insertion depends on the target app.** Voxa uses AT-SPI, then IBus when available. Some apps need a temporary clipboard paste. Voxa restores the previous plain text after the app responds if the clipboard is still under its control. Clipboard managers may retain the transcript.
+- **Terminals receive one line without Enter.** Voxa cannot tell when a program inside a terminal is asking for a password. Avoid dictating sensitive information there.
 
-Если после последнего распознанного слова Voxa обнаружит паузу и новый звук, она попробует распознать окончание отдельно. В этом случае проверьте конец фразы и скопируйте текст вручную. Это правило действует и при выключенной правке.
+See the [user guide](docs/usage.md) for dictionary examples, server configuration, storage paths, limitations and troubleshooting.
 
-## Устройство проекта
+## Development
 
-- `src/domain` хранит состояние диктовки и правила проверки правки и словаря.
-- `src/application` управляет сеансом, обработкой речи, выбором моделей и личным словарём. Здесь определены интерфейсы записи, вставки и отображения результата.
-- `src/infrastructure` подключает микрофон, модели, портал GNOME, AT-SPI и файл словаря.
-- `src/presentation` отображает состояние в GTK и передаёт команды пользователя.
-- `src/main.rs` создаёт компоненты для обычной диктовки или проверки вставки и связывает их с циклом событий GTK.
+Run `make check` for formatting, Clippy, desktop entry validation and tests with and without Vulkan. The [contributing guide](CONTRIBUTING.md) covers model tests and desktop checks. Report bugs in [Issues](https://github.com/nihilmagnum/voxa/issues). Follow the [security policy](SECURITY.md) for sensitive reports.
 
-## Проверка
+To uninstall, quit Voxa and run `make uninstall` from the checkout. This also removes the login entry. It leaves your models, settings and keys in place. Remove saved keys from the app first if you no longer need them.
 
-```sh
-cargo test --locked
-cargo clippy --locked --all-targets -- -D warnings
-```
+## License
 
-Текстовые проверки используют пары исходных фраз и ожидаемых правок из [набора тестовых фраз](tests/corpus/README.md). На отложенной выборке `holdout.tsv` отдельно измеряем качество распознавания и правки.
-
-Для тестов с моделями задайте `VOXA_MODEL` и `VOXA_AUDIO` (тестовая запись со словом «привет», mono float32 little-endian 16 кГц) и выполните `cargo test --locked -- --include-ignored`. Для сравнения моделей на синтетических примерах используйте `VOXA_TERMS=RabbitMQ cargo run --example replay -- sample.raw` с тем же форматом. Этот пример выводит тестовый текст в терминал.
-
-[Результаты проверок](docs/verification.md) · [Спецификация](docs/spec.md) · [Глоссарий](GLOSSARY.md)
+Voxa is distributed under the [MIT License](LICENSE). See [third-party software and models](THIRD_PARTY.md) for the components used by Voxa.
