@@ -247,6 +247,9 @@ window.voxa {
   color: white;
 }
 .voxa .model-row { padding: 0 14px; min-height: 54px; font-weight: 550; }
+.voxa .recognition-row { padding: 10px 14px; }
+.voxa .recognition-row .caption { font-size: 0.86em; }
+.voxa .recognition-row button.new-recording { min-height: 34px; }
 .voxa .model-row button { min-width: 90px; min-height: 34px; padding: 0 10px; }
 .voxa button.selected-model:disabled {
   color: @jade;

@@ -1,7 +1,7 @@
 use super::{cloud, ollama, whisper_models};
 use crate::application::{
-    CloudError, CloudProvider, Download, Model, ModelCatalog, ModelError, ModelKind, ModelSettings,
-    ModelStore,
+    CloudError, CloudProvider, Download, DownloadTarget, Model, ModelCatalog, ModelError, ModelId,
+    ModelKind, ModelSettings, ModelStore,
 };
 use async_channel::Sender;
 use futures_lite::future::BoxedLocal;
@@ -36,6 +36,12 @@ impl ModelStore for LocalModels {
         whisper_models::path(id)
     }
 
+    fn vad_download_size(&self) -> Option<u64> {
+        whisper_models::vad_path()
+            .is_none()
+            .then_some(whisper_models::SILERO_BYTES)
+    }
+
     fn save(&self, settings: &ModelSettings) -> Result<(), ModelError> {
         let path = settings_path();
         fs::create_dir_all(path.parent().unwrap()).map_err(|_| ModelError::Settings)?;
@@ -64,8 +70,7 @@ impl ModelStore for LocalModels {
 
     fn download(
         &self,
-        kind: ModelKind,
-        id: &str,
+        target: DownloadTarget,
         updates: &Sender<Download>,
     ) -> Result<(), ModelError> {
         let mut last = None;
@@ -81,9 +86,10 @@ impl ModelStore for LocalModels {
             }
             Ok(())
         };
-        match kind {
-            ModelKind::Whisper => whisper_models::download(id, progress),
-            ModelKind::Editor => ollama::pull(id, progress),
+        match target {
+            DownloadTarget::Model(ModelId::Whisper(id)) => whisper_models::download(&id, progress),
+            DownloadTarget::Model(ModelId::Editor(tag)) => ollama::pull(&tag, progress),
+            DownloadTarget::Vad => whisper_models::download_vad(progress),
         }
     }
 }

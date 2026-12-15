@@ -37,6 +37,17 @@ struct Weights {
     updated_at: Option<i64>,
 }
 
+pub(super) const SILERO_BYTES: u64 = 885_098;
+
+fn silero() -> Weights {
+    Weights {
+        id: "silero-v6.2.0".into(),
+        bytes: SILERO_BYTES,
+        sha256: "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987".into(),
+        updated_at: None,
+    }
+}
+
 fn source() -> Source<Weights> {
     Source::new("whisper.json", fetch, parse)
 }
@@ -125,7 +136,7 @@ fn filename(id: &str) -> String {
 impl Weights {
     fn install(
         &self,
-        mut source: impl Read,
+        source: impl Read,
         mut progress: impl FnMut(u64, u64) -> Result<(), ModelError>,
     ) -> Result<(), ModelError> {
         let path = directory().join(filename(&self.id));
@@ -139,6 +150,19 @@ impl Weights {
         )
         .map_err(|_| ModelError::Storage)?;
         let mut file = File::from(fd);
+        self.copy_verified(source, &mut file, &mut progress)?;
+        file.sync_all().map_err(|_| ModelError::Storage)?;
+        progress(self.bytes, self.bytes)?;
+        let source = format!("/proc/self/fd/{}", file.as_raw_fd());
+        linkat(CWD, source, CWD, path, AtFlags::SYMLINK_FOLLOW).map_err(|_| ModelError::Storage)
+    }
+
+    fn copy_verified(
+        &self,
+        mut source: impl Read,
+        mut output: impl Write,
+        mut progress: impl FnMut(u64, u64) -> Result<(), ModelError>,
+    ) -> Result<(), ModelError> {
         let mut hash = Checksum::new(ChecksumType::Sha256).unwrap();
         let mut written = 0;
         let mut buffer = [0; 65536];
@@ -151,7 +175,8 @@ impl Weights {
             if written > self.bytes {
                 return Err(ModelError::Checksum);
             }
-            file.write_all(&buffer[..count])
+            output
+                .write_all(&buffer[..count])
                 .map_err(|_| ModelError::Storage)?;
             hash.update(&buffer[..count]);
             progress(written, self.bytes)?;
@@ -159,10 +184,7 @@ impl Weights {
         if written != self.bytes || hash.string().as_deref() != Some(self.sha256.as_str()) {
             return Err(ModelError::Checksum);
         }
-        file.sync_all().map_err(|_| ModelError::Storage)?;
-        progress(written, self.bytes)?;
-        let source = format!("/proc/self/fd/{}", file.as_raw_fd());
-        linkat(CWD, source, CWD, path, AtFlags::SYMLINK_FOLLOW).map_err(|_| ModelError::Storage)
+        Ok(())
     }
 }
 
@@ -174,6 +196,18 @@ pub(super) fn path(id: &str) -> Option<String> {
     if !path.is_file() {
         return None;
     }
+    path.into_os_string().into_string().ok()
+}
+
+pub(super) fn vad_path() -> Option<String> {
+    let weights = silero();
+    let path = directory().join(filename(&weights.id));
+    if path.metadata().ok()?.len() != weights.bytes {
+        return None;
+    }
+    weights
+        .copy_verified(File::open(&path).ok()?, std::io::sink(), |_, _| Ok(()))
+        .ok()?;
     path.into_os_string().into_string().ok()
 }
 
@@ -237,11 +271,28 @@ pub(super) fn download(
         .into_iter()
         .find(|weights| weights.id == id)
         .ok_or(ModelError::Download)?;
+    weights.install(fetch_model("ggerganov/whisper.cpp", id)?, progress)
+}
+
+pub(super) fn download_vad(
+    progress: impl FnMut(u64, u64) -> Result<(), ModelError>,
+) -> Result<(), ModelError> {
+    let weights = silero();
+    let source = fetch_model("ggml-org/whisper-vad", &weights.id)?;
+    let mut bytes = Vec::with_capacity(weights.bytes as usize);
+    weights.copy_verified(source, &mut bytes, progress)?;
+    let dir = directory();
+    fs::create_dir_all(&dir).map_err(|_| ModelError::Storage)?;
+    glib::file_set_contents(dir.join(filename(&weights.id)), &bytes)
+        .map_err(|_| ModelError::Storage)
+}
+
+fn fetch_model(repo: &str, id: &str) -> Result<impl Read, ModelError> {
     let url = format!(
-        "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/{}",
+        "https://huggingface.co/{repo}/resolve/main/{}",
         filename(id)
     );
-    let mut response = ureq::Agent::config_builder()
+    let response = ureq::Agent::config_builder()
         .https_only(true)
         .timeout_connect(Some(Duration::from_secs(20)))
         .timeout_per_read(Some(Duration::from_secs(60)))
@@ -250,7 +301,7 @@ pub(super) fn download(
         .get(url)
         .call()
         .map_err(|_| ModelError::Download)?;
-    weights.install(response.body_mut().as_reader(), progress)
+    Ok(response.into_body().into_reader())
 }
 
 #[test]
@@ -284,6 +335,7 @@ fn only_multilingual_weights_with_an_integrity_check_are_offered() {
     let response = serde_json::json!([
         {"path": "ggml-future-q5_1.bin", "size": 20, "lfs": {"oid": digest}},
         {"path": "ggml-future.en-q5_1.bin", "size": 16, "lfs": {"oid": digest}},
+        {"path": filename(&silero().id), "size": silero().bytes, "lfs": {"oid": silero().sha256}},
         {"path": "ggml-test/../../model.bin", "size": 5, "lfs": {"oid": digest}},
         {"path": "ggml-test-encoder.mlmodelc.zip", "size": 50}
     ]);

@@ -68,9 +68,25 @@ impl Editor {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchMode {
+    #[default]
+    Greedy,
+    Beam,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecognitionSettings {
+    pub search: SearchMode,
+    pub vad: bool,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ModelSettings {
     whisper: String,
+    #[serde(default)]
+    recognition: RecognitionSettings,
     editor: Editor,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     inactive_server: Option<CompatibleEditor>,
@@ -83,6 +99,7 @@ impl Default for ModelSettings {
     fn default() -> Self {
         Self {
             whisper: DEFAULT_WHISPER.into(),
+            recognition: RecognitionSettings::default(),
             editor: DEFAULT_EDITOR.into(),
             inactive_server: None,
             pending_key_removal: None,
@@ -187,6 +204,7 @@ pub enum Postprocessing {
 
 pub struct ProcessingPlan {
     pub path: String,
+    pub recognition: RecognitionSettings,
     pub postprocessing: Postprocessing,
 }
 
@@ -197,7 +215,7 @@ pub enum ModelKind {
 }
 
 #[derive(Clone)]
-pub(crate) enum ModelId {
+pub enum ModelId {
     Whisper(String),
     Editor(String),
 }
@@ -247,6 +265,10 @@ impl Model {
         self.installed
     }
 
+    pub fn download_target(&self) -> DownloadTarget {
+        DownloadTarget::Model(self.id.clone())
+    }
+
     pub fn is_selected(&self, selected: Option<&str>) -> bool {
         self.installed && Some(self.name()) == selected
     }
@@ -277,9 +299,15 @@ pub enum Download {
     Finished(Result<(), ModelError>),
 }
 
+pub enum DownloadTarget {
+    Model(ModelId),
+    Vad,
+}
+
 pub trait ModelStore: Send + Sync {
     fn load(&self) -> Result<ModelSettings, ModelError>;
     fn whisper_path(&self, id: &str) -> Option<String>;
+    fn vad_download_size(&self) -> Option<u64>;
     fn save(&self, settings: &ModelSettings) -> Result<(), ModelError>;
     fn list(&self, kind: ModelKind, preview: &dyn Fn(Vec<Model>)) -> ModelCatalog;
     fn cloud_models(
@@ -289,8 +317,7 @@ pub trait ModelStore: Send + Sync {
     ) -> BoxedLocal<Result<Option<Vec<String>>, CloudError>>;
     fn download(
         &self,
-        kind: ModelKind,
-        id: &str,
+        target: DownloadTarget,
         updates: &Sender<Download>,
     ) -> Result<(), ModelError>;
 }
@@ -338,6 +365,9 @@ impl ModelService {
 
     pub fn begin_dictation(&self) -> Option<ProcessingPlan> {
         self.revision.update(|n| n + 1);
+        let path = self.whisper_path()?;
+        let mut recognition = self.recognition();
+        recognition.vad = recognition.vad && self.vad_download_size().is_none();
         let postprocessing = match self.settings() {
             None => Postprocessing::Unavailable(EditFailure::Settings),
             Some(settings) if !settings.postprocessing => Postprocessing::Disabled,
@@ -352,9 +382,28 @@ impl ModelService {
             Some(settings) => Postprocessing::Enabled(settings.editor),
         };
         Some(ProcessingPlan {
-            path: self.whisper_path()?,
+            path,
+            recognition,
             postprocessing,
         })
+    }
+
+    pub fn vad_download_size(&self) -> Option<u64> {
+        self.store.vad_download_size()
+    }
+
+    pub fn recognition(&self) -> RecognitionSettings {
+        self.settings
+            .borrow()
+            .as_ref()
+            .map(|settings| settings.recognition)
+            .unwrap_or_default()
+    }
+
+    pub fn set_recognition(&self, recognition: RecognitionSettings) -> Result<(), ModelError> {
+        let mut settings = self.settings().ok_or(ModelError::Settings)?;
+        settings.recognition = recognition;
+        self.save(settings)
     }
 
     pub fn select(&self, model: &Model) -> Result<(), ModelError> {
@@ -487,11 +536,11 @@ impl ModelService {
         receiver
     }
 
-    pub fn download(&self, kind: ModelKind, id: String) -> Receiver<Download> {
+    pub fn download(&self, target: DownloadTarget) -> Receiver<Download> {
         let store = self.store.clone();
         let (sender, receiver) = async_channel::unbounded();
         thread::spawn(move || {
-            let result = store.download(kind, &id, &sender);
+            let result = store.download(target, &sender);
             let _ = sender.send_blocking(Download::Finished(result));
         });
         receiver
@@ -529,6 +578,7 @@ mod tests {
     #[derive(Default)]
     struct TestStore {
         initial: Option<ModelSettings>,
+        vad_download_size: Option<u64>,
         reject_editor_change: bool,
     }
 
@@ -539,6 +589,10 @@ mod tests {
 
         fn whisper_path(&self, _: &str) -> Option<String> {
             Some("/models/whisper.bin".into())
+        }
+
+        fn vad_download_size(&self) -> Option<u64> {
+            self.vad_download_size
         }
 
         fn save(&self, settings: &ModelSettings) -> Result<(), ModelError> {
@@ -568,7 +622,7 @@ mod tests {
             })
         }
 
-        fn download(&self, _: ModelKind, _: &str, _: &Sender<Download>) -> Result<(), ModelError> {
+        fn download(&self, _: DownloadTarget, _: &Sender<Download>) -> Result<(), ModelError> {
             unreachable!()
         }
     }
@@ -613,6 +667,52 @@ mod tests {
         }
     }
 
+    #[test]
+    fn recognition_changes_apply_to_the_next_dictation_in_legacy_profiles() {
+        let initial =
+            serde_json::from_str(r#"{"whisper":"medium","editor":"local","postprocessing":false}"#)
+                .unwrap();
+        let store = TestStore {
+            initial: Some(initial),
+            ..Default::default()
+        };
+        let models = ModelService::open(store, TestKeys::default(), None);
+        let first = models.begin_dictation().unwrap();
+        let chosen = RecognitionSettings {
+            search: SearchMode::Beam,
+            vad: true,
+        };
+        models.set_recognition(chosen).unwrap();
+        let json = serde_json::to_string(&models.settings().unwrap()).unwrap();
+        let restored: ModelSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(first.recognition.search, SearchMode::Greedy);
+        assert!(!first.recognition.vad);
+        assert_eq!(restored.recognition, chosen);
+        assert_eq!(models.begin_dictation().unwrap().recognition, chosen);
+        assert!(restored.enabled_editor().is_none());
+    }
+
+    #[test]
+    fn dictation_requires_vad_to_be_installed_at_the_start() {
+        let recognition = RecognitionSettings {
+            search: SearchMode::Beam,
+            vad: true,
+        };
+        let store = TestStore {
+            initial: Some(ModelSettings {
+                recognition,
+                ..Default::default()
+            }),
+            vad_download_size: Some(100),
+            ..Default::default()
+        };
+        let models = ModelService::open(store, TestKeys::default(), None);
+        let plan = models.begin_dictation().unwrap();
+        assert!(!plan.recognition.vad);
+        assert_eq!(plan.recognition.search, SearchMode::Beam);
+        assert_eq!(models.recognition(), recognition);
+    }
+
     fn server() -> CompatibleEditor {
         CompatibleEditor::select(
             "https://example.com/api/v1/".to_owned().try_into().unwrap(),
@@ -628,7 +728,7 @@ mod tests {
         let keys = TestKeys::default();
         let store = TestStore {
             initial: Some(ModelSettings::default()),
-            reject_editor_change: false,
+            ..Default::default()
         };
         let models = ModelService::open(store, keys.clone(), None);
         models.select_cloud(provider, "cloud-model".into()).unwrap();
@@ -670,7 +770,7 @@ mod tests {
         let keys = TestKeys::default();
         let store = TestStore {
             initial: Some(ModelSettings::default()),
-            reject_editor_change: false,
+            ..Default::default()
         };
         let models = ModelService::open(store, keys.clone(), None);
         let mut selection = pin!(models.select_server(
@@ -695,7 +795,7 @@ mod tests {
         let keys = TestKeys::default();
         let store = TestStore {
             initial: Some(ModelSettings::default()),
-            reject_editor_change: false,
+            ..Default::default()
         };
         let models = ModelService::open(store, keys.clone(), None);
         let mut selection = pin!(models.select_server(
@@ -726,6 +826,7 @@ mod tests {
         let store = TestStore {
             initial: Some(initial),
             reject_editor_change: true,
+            ..Default::default()
         };
         let models = ModelService::open(store, keys.clone(), None);
         let result = block_on(models.select_server(
@@ -747,7 +848,7 @@ mod tests {
         initial.change_editor(Editor::Compatible(server()));
         let store = TestStore {
             initial: Some(initial),
-            reject_editor_change: false,
+            ..Default::default()
         };
         let models = ModelService::open(store, keys.clone(), None);
         keys.locked.set(true);
@@ -759,7 +860,7 @@ mod tests {
         let saved = serde_json::to_string(&models.settings().unwrap()).unwrap();
         let store = TestStore {
             initial: Some(serde_json::from_str(&saved).unwrap()),
-            reject_editor_change: false,
+            ..Default::default()
         };
         let models = ModelService::open(store, keys.clone(), None);
         assert!(models.settings().unwrap().pending_key_removal().is_some());

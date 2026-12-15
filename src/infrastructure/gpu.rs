@@ -1,5 +1,5 @@
 use super::Audio;
-use crate::application::Transcription;
+use crate::application::{RecognitionSettings, Transcription};
 use serde::{Deserialize, Serialize};
 use std::{
     env,
@@ -15,6 +15,7 @@ const WORKER: &str = "--gpu-worker";
 struct Request {
     audio_bytes: usize,
     context: String,
+    settings: RecognitionSettings,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -57,12 +58,14 @@ impl Worker {
         &mut self,
         audio: &Audio,
         context: String,
+        settings: RecognitionSettings,
         progress: &impl Fn(u8),
     ) -> io::Result<Transcription> {
         let input = self.child.stdin.as_mut().unwrap();
         let header = Request {
             audio_bytes: audio.bytes().len(),
             context,
+            settings,
         };
         writeln!(input, "{}", serde_json::to_string(&header)?)?;
         input.write_all(audio.bytes())?;
@@ -106,7 +109,7 @@ fn serve(path: &str) -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut options = WhisperContextParameters::default();
     options.gpu_device(device.id);
-    let model = WhisperContext::new_with_params(path, options)?;
+    let mut model = super::speech::Decoder::new(WhisperContext::new_with_params(path, options)?);
     let mut state = model.create_state()?;
     println!("ready");
     let mut input = io::stdin().lock();
@@ -116,11 +119,11 @@ fn serve(path: &str) -> Result<(), Box<dyn std::error::Error>> {
         header.clear();
         let mut audio = vec![0; request.audio_bytes];
         input.read_exact(&mut audio)?;
-        let text = super::speech::decode(
-            &model,
+        let text = model.decode(
             state,
             Audio::from_pcm(audio),
             &request.context,
+            request.settings,
             &|percent| {
                 let _ = Reply::Progress(percent).send();
             },

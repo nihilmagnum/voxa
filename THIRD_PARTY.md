@@ -28,5 +28,6 @@ This table highlights major components. For a binary distribution, review all de
 Voxa's source tree contains no model weights. Check the license for each model before using or redistributing it.
 
 - Speech recognition downloads use the [Whisper files on Hugging Face](https://huggingface.co/ggerganov/whisper.cpp). See the [Whisper project](https://github.com/openai/whisper) for model details.
+- Optional voice activity detection uses [Silero VAD](https://github.com/snakers4/silero-vad). Voxa downloads the [whisper.cpp weights](https://huggingface.co/ggml-org/whisper-vad/tree/main) only on request.
 - Local editing uses [Ollama](https://ollama.com/) to manage models. The downloadable catalog comes from the [community Ollama Library API](https://ollama.kinduff.com/). Check the model's own entry in the [Ollama library](https://ollama.com/library).
 - OpenAI, Claude and custom API connections use services configured by the user. Each service has its own terms, pricing and data handling policy.

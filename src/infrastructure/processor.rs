@@ -1,7 +1,8 @@
 use super::{Audio, Whisper, revise};
 use crate::{
     application::{
-        Editor, Event, Failure, Postprocessing, ProcessingPlan, ProcessingStage, process_recording,
+        Editor, Event, Failure, Postprocessing, ProcessingPlan, ProcessingStage,
+        RecognitionSettings, process_recording,
     },
     domain::{Dictionary, ResultText},
 };
@@ -108,8 +109,16 @@ impl LocalProcessor {
                 let Ok(job) = recording.recv_blocking() else {
                     continue;
                 };
-                let result = model
-                    .and_then(|model| process(job, model, plan.postprocessing, &mut pace, &events));
+                let result = model.and_then(|model| {
+                    process(
+                        job,
+                        model,
+                        plan.recognition,
+                        plan.postprocessing,
+                        &mut pace,
+                        &events,
+                    )
+                });
                 if events.send_blocking(Event::Processed(result)).is_err() {
                     break;
                 }
@@ -151,6 +160,7 @@ fn recognizer_for(recognizer: &mut Option<Whisper>, path: String) -> Result<&mut
 fn process(
     job: Job,
     recognizer: &mut Whisper,
+    recognition: RecognitionSettings,
     postprocessing: Postprocessing,
     pace: &mut EditingPace,
     events: &Sender<Event>,
@@ -167,7 +177,7 @@ fn process(
     };
     process_recording(
         &job.dictionary,
-        |terms| recognizer.recognize_with_progress(job.audio, terms, &progress),
+        |terms| recognizer.recognize_with_progress(job.audio, terms, recognition, &progress),
         &postprocessing,
         |editor, text| {
             let characters = text.chars().count();
@@ -191,6 +201,7 @@ fn cancelling_during_preload_keeps_the_next_recording_separate() {
         processor
             .prepare(ProcessingPlan {
                 path: "model.bin".into(),
+                recognition: RecognitionSettings::default(),
                 postprocessing: Postprocessing::Disabled,
             })
             .unwrap()

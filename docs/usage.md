@@ -58,6 +58,11 @@ Open **Models → Speech recognition**. If the Whisper model you want isn't inst
 
 The default is Large v3. Voxa stores the files in `~/.local/share/voxa/`.
 
+The settings above the model list apply to your next dictation.
+
+- **Fast** is the default. **Beam Search** compares several transcriptions and can take longer.
+- **Voice activity detection (VAD)** skips silence at the start and end of the recording and keeps pauses between words. It's off by default. Click **Download and enable** to install Silero VAD. You can then switch it on and off without downloading it again.
+
 The first dictation may take longer. Voxa loads Whisper as you speak and keeps it in memory until you switch models or quit. If Vulkan acceleration fails, Voxa retries transcription on the CPU.
 
 Quit Voxa with **Ctrl+Q** before using the following commands. For a source installation, use `"$HOME/.local/bin/voxa"` in place of `voxa` if that directory isn't in your `PATH`.
@@ -109,7 +114,7 @@ Enable **☰ → Start at login** to start Voxa without a window. To quit comple
 | Default path | Contents |
 | --- | --- |
 | `~/.config/voxa/language` | Interface language. Change it at the bottom of the main window independently of the language you speak. |
-| `~/.config/voxa/models.json` | Model selection, editing settings and custom server address. The keyring stores API keys separately. |
+| `~/.config/voxa/models.json` | Model selection, recognition and editing settings, and custom server address. The keyring stores API keys separately. |
 | `~/.config/voxa/dictionary.json` | Personal dictionary. If the file is absent, Voxa reads the old `dictionary.txt`. |
 | `~/.cache/voxa/` | Model catalogs |
 

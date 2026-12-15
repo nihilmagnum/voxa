@@ -240,6 +240,25 @@ pub const MODEL_SETTINGS_UNREADABLE: Text = tr(
     "Couldn’t read models.json. Fix the file and restart Voxa. Until then, you can only copy text manually. Your settings will be preserved.",
 );
 pub const RECOGNITION: Text = tr("Распознавание", "Speech recognition");
+pub const SEARCH_MODE: Text = tr("Режим распознавания", "Decoding mode");
+pub const GREEDY: Text = tr("Быстрый", "Fast");
+pub const SEARCH_HINT: Text = tr(
+    "Beam Search сравнивает варианты и может занять больше времени.",
+    "Beam Search compares alternatives and can take longer.",
+);
+pub const VAD: Text = tr("Определение речи (VAD)", "Voice activity detection (VAD)");
+pub const VAD_HINT: Text = tr(
+    "Убирает тишину по краям записи.",
+    "Skips silence at the start and end.",
+);
+pub const VAD_DOWNLOAD: Text = tr("Скачать и включить", "Download and enable");
+pub fn vad_download_hint(bytes: u64) -> Text {
+    let size = file_size(bytes, false);
+    Text {
+        ru: format!("{}\nSilero VAD · {}", VAD_HINT.ru, size.ru).into(),
+        en: format!("{}\nSilero VAD · {}", VAD_HINT.en, size.en).into(),
+    }
+}
 pub const POSTPROCESSING: Text = tr("Постобработка", "Post-processing");
 pub const GENTLE_EDIT: Text = tr("Бережная правка", "Gentle editing");
 pub fn cloud_edit(provider: &str) -> Text {

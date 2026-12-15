@@ -1,10 +1,11 @@
 use whisper_rs::{
     FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperError,
+    WhisperVadContext, WhisperVadParams,
 };
 
 use super::Audio;
 use crate::{
-    application::{Failure, Transcription},
+    application::{Failure, RecognitionSettings, SearchMode, Transcription},
     domain::Dictionary,
 };
 
@@ -16,7 +17,7 @@ pub struct Whisper {
 enum Backend {
     #[cfg(feature = "vulkan")]
     Gpu(super::gpu::Worker),
-    Cpu(WhisperContext),
+    Cpu(Decoder),
 }
 
 impl Whisper {
@@ -42,26 +43,19 @@ impl Whisper {
         &self.path
     }
 
-    fn cpu(path: &str) -> Result<Backend, WhisperError> {
-        let mut options = WhisperContextParameters::default();
-        options.use_gpu(false);
-        Ok(Backend::Cpu(WhisperContext::new_with_params(
-            path, options,
-        )?))
-    }
-
     pub fn recognize(
         &mut self,
         audio: Audio,
         dictionary: &Dictionary,
     ) -> Result<Transcription, Failure> {
-        self.recognize_with_progress(audio, dictionary, &|_| {})
+        self.recognize_with_progress(audio, dictionary, RecognitionSettings::default(), &|_| {})
     }
 
     pub(super) fn recognize_with_progress(
         &mut self,
         audio: Audio,
         dictionary: &Dictionary,
+        settings: RecognitionSettings,
         progress: &(impl Fn(u8) + Sync),
     ) -> Result<Transcription, Failure> {
         if audio.sample_count() == 0 {
@@ -70,48 +64,118 @@ impl Whisper {
         let context = dictionary.terms().collect::<Vec<_>>().join(", ");
         match &mut self.backend {
             #[cfg(feature = "vulkan")]
-            Backend::Gpu(worker) => match worker.transcribe(&audio, context, progress) {
+            Backend::Gpu(worker) => match worker.transcribe(&audio, context, settings, progress) {
                 Ok(text) => Ok(text),
                 Err(_) => {
                     self.backend = Self::cpu(&self.path).map_err(|_| Failure::Model)?;
-                    self.recognize_with_progress(audio, dictionary, progress)
+                    self.recognize_with_progress(audio, dictionary, settings, progress)
                 }
             },
-            Backend::Cpu(model) => model
+            Backend::Cpu(decoder) => decoder
                 .create_state()
-                .and_then(|state| decode(model, state, audio, &context, progress))
+                .and_then(|state| decoder.decode(state, audio, &context, settings, progress))
                 .map_err(|_| Failure::Recognition),
         }
     }
+
+    fn cpu(path: &str) -> Result<Backend, WhisperError> {
+        let mut options = WhisperContextParameters::default();
+        options.use_gpu(false);
+        Ok(Backend::Cpu(Decoder::new(WhisperContext::new_with_params(
+            path, options,
+        )?)))
+    }
 }
 
-pub(super) fn decode(
-    model: &WhisperContext,
-    mut state: whisper_rs::WhisperState,
-    audio: Audio,
-    context: &str,
-    progress: &(impl Fn(u8) + Sync),
-) -> Result<Transcription, WhisperError> {
-    let samples = audio.samples();
-    if samples.is_empty() {
-        return Ok("".into());
+pub(super) struct Decoder {
+    model: WhisperContext,
+    vad: Option<WhisperVadContext>,
+}
+
+impl Decoder {
+    pub(super) fn new(model: WhisperContext) -> Self {
+        Self { model, vad: None }
     }
-    let mut text = transcribe(model, &mut state, &samples, context, progress)?;
-    let ending = state.as_iter().last().and_then(|segment| {
-        let end = usize::try_from(segment.end_timestamp()).ok()?;
-        untranscribed_ending(&samples, end * (Audio::RATE / 100))
-    });
-    if let Some(ending) = ending
-        && let Ok(tail) = transcribe(model, &mut state, ending, context, &|_| {})
-        && !tail.is_empty()
-    {
-        text.push(' ');
-        text.push_str(&tail);
+
+    pub(super) fn create_state(&self) -> Result<whisper_rs::WhisperState, WhisperError> {
+        self.model.create_state()
     }
-    Ok(Transcription {
-        text,
-        ending_checked_separately: ending.is_some(),
-    })
+
+    pub(super) fn decode(
+        &mut self,
+        mut state: whisper_rs::WhisperState,
+        audio: Audio,
+        context: &str,
+        settings: RecognitionSettings,
+        progress: &(impl Fn(u8) + Sync),
+    ) -> Result<Transcription, WhisperError> {
+        let samples = audio.samples();
+        let samples = if settings.vad && !samples.is_empty() {
+            self.speech(&samples)
+        } else {
+            &samples
+        };
+        if samples.is_empty() {
+            return Ok("".into());
+        }
+        let mut text = transcribe(
+            &self.model,
+            &mut state,
+            samples,
+            context,
+            settings.search,
+            progress,
+        )?;
+        let ending = state.as_iter().last().and_then(|segment| {
+            let end = usize::try_from(segment.end_timestamp()).ok()?;
+            untranscribed_ending(samples, end * (Audio::RATE / 100))
+        });
+        if let Some(ending) = ending
+            && let Ok(tail) = transcribe(
+                &self.model,
+                &mut state,
+                ending,
+                context,
+                settings.search,
+                &|_| {},
+            )
+            && !tail.is_empty()
+        {
+            text.push(' ');
+            text.push_str(&tail);
+        }
+        Ok(Transcription {
+            text,
+            ending_checked_separately: ending.is_some(),
+        })
+    }
+
+    fn speech<'a>(&mut self, samples: &'a [f32]) -> &'a [f32] {
+        if self.vad.is_none() {
+            self.vad = super::whisper_models::vad_path()
+                .and_then(|path| WhisperVadContext::new(&path, Default::default()).ok());
+        }
+        let Some(vad) = &mut self.vad else {
+            return samples;
+        };
+        let mut params = WhisperVadParams::new();
+        params.set_min_speech_duration(100);
+        params.set_speech_pad(200);
+        let Some(segments) =
+            super::runtime::checked_whisper_call(|| vad.segments_from_samples(params, samples))
+        else {
+            return samples;
+        };
+        // Сохраняем паузы между словами и временные метки для проверки окончания.
+        let Some(start) = segments.get_segment_start_timestamp(0) else {
+            return &[];
+        };
+        let end = segments
+            .get_segment_end_timestamp(segments.num_segments() - 1)
+            .unwrap();
+        let to_sample = |cs: f32| (cs as usize * (Audio::RATE / 100)).min(samples.len());
+        &samples[to_sample(start)..to_sample(end)]
+    }
 }
 
 // После смены языка Whisper иногда завершает последний сегмент до конца речи.
@@ -136,9 +200,16 @@ fn transcribe<F: Fn(u8) + Sync>(
     state: &mut whisper_rs::WhisperState,
     samples: &[f32],
     context: &str,
+    search: SearchMode,
     progress: &F,
 ) -> Result<String, WhisperError> {
-    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+    let mut params = FullParams::new(match search {
+        SearchMode::Greedy => SamplingStrategy::Greedy { best_of: 1 },
+        SearchMode::Beam => SamplingStrategy::BeamSearch {
+            beam_size: 3,
+            patience: -1.,
+        },
+    });
     // В длинной диктовке Whisper может повторять предыдущие 30-секундные окна.
     // Без переноса контекста словарь применяется после правки.
     let tokens;

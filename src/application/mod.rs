@@ -14,9 +14,9 @@ pub use dictation::{
 };
 pub(crate) use dictionary::parse_entries;
 pub use dictionary::{DictionaryError, DictionaryService, DictionaryStore, parse_dictionary};
-pub(crate) use models::ModelId;
 pub use models::{
-    CatalogState, CloudError, CloudProvider, DEFAULT_EDITOR, Download, Editor, Model, ModelCatalog,
-    ModelError, ModelKind, ModelService, ModelSettings, ModelStore, Postprocessing, ProcessingPlan,
+    CatalogState, CloudError, CloudProvider, DEFAULT_EDITOR, Download, DownloadTarget, Editor,
+    Model, ModelCatalog, ModelError, ModelId, ModelKind, ModelService, ModelSettings, ModelStore,
+    Postprocessing, ProcessingPlan, RecognitionSettings, SearchMode,
 };
 pub use processing::{Failure, Transcription, process_recording};

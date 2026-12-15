@@ -1,5 +1,6 @@
 mod cloud;
 mod compatible;
+mod recognition;
 
 use super::{
     locale::{Locale, Localized},
@@ -11,8 +12,8 @@ use std::{
     rc::Rc,
 };
 use voxa::application::{
-    CatalogState, CloudProvider, Download, Editor, Model, ModelCatalog, ModelError, ModelKind,
-    ModelService,
+    CatalogState, CloudProvider, Download, DownloadTarget, Editor, Model, ModelCatalog, ModelError,
+    ModelKind, ModelService,
 };
 
 pub fn add_page(
@@ -77,6 +78,7 @@ pub fn add_page(
     editors.append(&providers);
     let local = gtk::Box::new(gtk::Orientation::Vertical, 10);
     providers.add_titled(&local, Some("Ollama"), "Ollama");
+    recognition::add(locale, &speech, &summary.service);
     let whisper = ModelList::new(locale, ModelKind::Whisper, &speech, &summary);
     let ollama = ModelList::new(locale, ModelKind::Editor, &local, &summary);
     for provider in CloudProvider::ALL {
@@ -265,14 +267,7 @@ impl ModelList {
 
     fn error(&self, error: ModelError) {
         self.notice.widget.add_css_class("warning");
-        self.notice.set(match error {
-            ModelError::Settings => text::MODEL_SAVE_FAILED,
-            ModelError::NotInstalled => text::NOT_INSTALLED,
-            ModelError::Incompatible => text::INCOMPATIBLE,
-            ModelError::Storage => text::STORAGE_ERROR,
-            ModelError::Download => text::DOWNLOAD_ERROR,
-            ModelError::Checksum => text::CHECKSUM_ERROR,
-        });
+        self.notice.set(model_error(error));
     }
 
     fn enabled(&self) -> bool {
@@ -421,50 +416,67 @@ impl ModelList {
                             list.show();
                         }
                     } else {
-                        list.download(model.name());
+                        list.download(&model);
                     }
                 }
             ));
         }
     }
 
-    fn download(self: &Rc<Self>, id: &str) {
+    fn download(self: &Rc<Self>, model: &Model) {
         self.busy.set(true);
         self.rows.set_sensitive(false);
         self.search.set_sensitive(false);
         self.cancel.set_visible(true);
         self.notice.widget.remove_css_class("warning");
-        let name = display_name(id);
-        self.notice.set(text::downloading(&name));
-        let updates = self.summary.service.download(self.kind, id.into());
+        let name = display_name(model.name());
+        let updates = self.summary.service.download(model.download_target());
         let cancel = updates.clone();
         let handler = self.cancel.connect_clicked(move |_| {
             cancel.close();
         });
         let list = self.clone();
         glib::spawn_future_local(async move {
-            let result = loop {
-                match updates.recv().await {
-                    Ok(Download::Progress(percent)) => {
-                        list.notice.set(text::progress(&name, percent))
-                    }
-                    Ok(Download::Finished(result)) => break result,
-                    Err(_) => break Ok(()),
-                }
-            };
+            let result = track_download(updates, &name, &list.notice).await;
             list.cancel.disconnect(handler);
             list.cancel.set_visible(false);
             list.rows.set_sensitive(true);
             list.search.set_sensitive(true);
             list.busy.set(false);
             match result {
-                Ok(()) => {
+                Some(Ok(())) | None => {
                     list.summary.update();
                     list.refresh();
                 }
-                Err(error) => list.error(error),
+                Some(Err(error)) => list.error(error),
             }
         });
+    }
+}
+
+async fn track_download(
+    updates: async_channel::Receiver<Download>,
+    name: &str,
+    status: &Localized<gtk::Label>,
+) -> Option<Result<(), ModelError>> {
+    status.set(text::downloading(name));
+    while let Ok(update) = updates.recv().await {
+        match update {
+            Download::Progress(percent) => status.set(text::progress(name, percent)),
+            Download::Finished(result) => return Some(result),
+        }
+    }
+    None
+}
+
+fn model_error(error: ModelError) -> Text {
+    match error {
+        ModelError::Settings => text::MODEL_SAVE_FAILED,
+        ModelError::NotInstalled => text::NOT_INSTALLED,
+        ModelError::Incompatible => text::INCOMPATIBLE,
+        ModelError::Storage => text::STORAGE_ERROR,
+        ModelError::Download => text::DOWNLOAD_ERROR,
+        ModelError::Checksum => text::CHECKSUM_ERROR,
     }
 }
 
