@@ -2,23 +2,47 @@
 
 Bug reports and pull requests in English or Russian are welcome. Use [Issues](https://github.com/nihilmagnum/voxa/issues) for bugs and feature discussions. Follow [SECURITY.md](SECURITY.md) for private reports.
 
-## Build and test
+## Build from source
 
-Install the dependencies in the [English](README.md) or [Russian](README.ru.md) setup guide. Use the current stable Rust toolchain. Run the following commands from the repository root.
+Voxa targets GNOME on Wayland. Install [Rust and Cargo](https://rustup.rs/) 1.93 or later. Use the current stable toolchain for development. The microphone needs PulseAudio or PipeWire's PulseAudio service. The floating panel uses XWayland.
+
+On Ubuntu 26.04, install the dependencies and clone the repository.
+
+```sh
+sudo apt install git build-essential cmake clang libclang-dev pkg-config \
+  libgtk-4-dev libvulkan-dev glslc desktop-file-utils pulseaudio-utils \
+  ibus python3-gi gir1.2-ibus-1.0 libsecret-tools xwayland
+git clone https://github.com/nihilmagnum/voxa.git
+cd voxa
+```
+
+Quit any running copy with **Ctrl+Q**. Run the following commands as your normal user. The desktop entry lets GNOME associate global shortcuts with Voxa.
+
+```sh
+make install
+"$HOME/.local/bin/voxa"
+```
+
+For a CPU-only build, omit `libvulkan-dev` and `glslc` and use `make install CARGO_FLAGS=--no-default-features`.
+
+The per-user launcher takes precedence over the system package. Run `make uninstall` from the checkout to remove the local binary, launcher, icon and login entry. Your models, settings and keys stay in place.
+
+## Run the checks
+
+Run the checks from the repository root.
 
 ```sh
 rustup component add clippy rustfmt
-cargo build --locked
 make check
 ```
 
 `make check` validates the desktop file, tests the clipboard helper with Python and PyGObject, runs rustfmt and Clippy, and tests both the default Vulkan build and the CPU-only build. The regular tests need neither a microphone nor model weights. To work on a machine without Vulkan development tools, run `cargo test --locked --no-default-features`.
 
-For interactive testing, use `make install` to register the desktop entry with GNOME. This replaces any existing per-user Voxa executable and launcher. Quit the running app with **Ctrl+Q** before testing another build. Start `cargo run --locked -- --probe` to test inserting a fixed phrase into a disposable field without recording.
+To test insertion without recording, quit Voxa and run `cargo run --locked -- --probe`. Use a shortcut in a blank document to insert the test phrase.
 
 ## Package and release
 
-To reproduce the Ubuntu 26.04 amd64 package locally, install `jq` and `dpkg-dev` alongside the Vulkan build dependencies. From a Git checkout, run
+To build the Ubuntu 26.04 amd64 package locally, install `jq` and `dpkg-dev` alongside the Vulkan build dependencies. Run these commands from a Git checkout.
 
 ```sh
 cargo install cargo-deb --version 3.8.0 --locked
