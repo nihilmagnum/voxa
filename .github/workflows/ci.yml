@@ -16,6 +16,9 @@ jobs:
   check:
     runs-on: ubuntu-26.04
     timeout-minutes: 45
+    env:
+      # Генератор Vulkan-шейдеров в whisper.cpp 1.8.3 удерживает стеки более 1000 потоков.
+      BUILD_STACK_KIB: '2048'
     outputs:
       deb_filename: ${{ steps.package.outputs.filename }}
     steps:
@@ -41,12 +44,15 @@ jobs:
             exit 1
           fi
       - name: Check formatting, lint and run tests with and without Vulkan
-        run: make check
+        run: |
+          ulimit -Ss "$BUILD_STACK_KIB"
+          make check
       - name: Build and verify Ubuntu package
         id: package
         if: github.ref_type == 'tag'
         run: |
           cargo install cargo-deb --version 3.8.0 --locked
+          ulimit -Ss "$BUILD_STACK_KIB"
           deb=$(bash scripts/package-deb.sh)
           apt-get --simulate install "$deb"
           printf 'path=%s\nfilename=%s\n' "$deb" "${deb##*/}" >> "$GITHUB_OUTPUT"
