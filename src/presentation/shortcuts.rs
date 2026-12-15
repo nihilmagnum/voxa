@@ -1,13 +1,23 @@
+use super::{
+    locale::Locale,
+    text::{self, Text},
+};
 use gtk::{gio, prelude::*};
 use voxa::{application::ShortcutBinding, domain::Shortcut};
 
 pub struct Shortcuts {
+    locale: Locale,
     rows: gtk::Box,
     retry: gtk::Button,
 }
 
 impl Shortcuts {
-    pub fn new(panel: &gtk::Box, finish: &gtk::Button, reconnect: impl Fn() + 'static) -> Self {
+    pub fn new(
+        locale: &Locale,
+        panel: &gtk::Box,
+        finish: &gtk::Button,
+        reconnect: impl Fn() + 'static,
+    ) -> Self {
         let rows = gtk::Box::new(gtk::Orientation::Vertical, 0);
         rows.add_css_class("surface");
         panel.append(&rows);
@@ -18,15 +28,19 @@ impl Shortcuts {
             .build();
         let retry = super::button(
             "input-keyboard-symbolic",
-            &gtk::Label::new(Some("Настроить горячие клавиши")),
+            &locale.label(text::SET_UP_SHORTCUTS),
             "shortcut-settings",
         );
         retry.connect_clicked(move |button| {
             button.set_sensitive(false);
             reconnect();
         });
-        let shortcuts = Self { rows, retry };
-        shortcuts.notice("Подключаем горячие клавиши…");
+        let shortcuts = Self {
+            locale: locale.clone(),
+            rows,
+            retry,
+        };
+        shortcuts.notice(text::CONNECTING_SHORTCUTS);
         shortcuts
     }
 
@@ -35,13 +49,13 @@ impl Shortcuts {
             self.rows.remove(&row);
         }
         let Some(bindings) = bindings else {
-            self.notice("Горячие клавиши недоступны");
+            self.notice(text::SHORTCUTS_UNAVAILABLE);
             self.retry.set_sensitive(true);
             self.rows.append(&self.retry);
             return;
         };
         if bindings.is_empty() {
-            self.notice("Горячие клавиши не назначены");
+            self.notice(text::NO_SHORTCUTS);
         }
         for binding in bindings {
             if self.rows.first_child().is_some() {
@@ -49,44 +63,41 @@ impl Shortcuts {
                     .append(&gtk::Separator::new(gtk::Orientation::Horizontal));
             }
             let (icon, description) = match binding.shortcut {
-                Shortcut::Hold => ("input-keyboard-symbolic", "Удерживать для записи"),
-                Shortcut::Toggle => ("media-playlist-repeat-symbolic", "Начать и остановить"),
+                Shortcut::Hold => ("input-keyboard-symbolic", text::HOLD),
+                Shortcut::Toggle => ("media-playlist-repeat-symbolic", text::TOGGLE),
             };
             let row = self.row(icon, description);
             add_keys(&row, &binding.trigger);
         }
-        self.rows.append(&settings_button());
+        self.rows.append(&settings_button(&self.locale));
     }
 
-    fn notice(&self, text: &str) {
+    fn notice(&self, text: Text) {
         self.row("input-keyboard-symbolic", text);
     }
 
-    fn row(&self, icon: &str, description: &str) -> gtk::Box {
+    fn row(&self, icon: &str, description: Text) -> gtk::Box {
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         row.add_css_class("shortcut-row");
         let glyph = gtk::Image::from_icon_name(icon);
         glyph.set_pixel_size(18);
         glyph.add_css_class("subtle");
         row.append(&glyph);
-        let label = gtk::Label::builder()
-            .label(description)
-            .xalign(0.)
-            .hexpand(true)
-            .wrap(true)
-            .build();
+        let label = self.locale.label(description);
+        label.set_xalign(0.);
+        label.set_hexpand(true);
+        label.set_wrap(true);
         row.append(&label);
         self.rows.append(&row);
         row
     }
 }
 
-fn settings_button() -> gtk::Button {
-    let label = gtk::Label::new(Some("Изменить горячие клавиши"));
-    let button = super::button("document-edit-symbolic", &label, "shortcut-settings");
-    button.set_tooltip_text(Some(
-        "В настройках Voxa выберите «Глобальные комбинации клавиш»",
-    ));
+fn settings_button(locale: &Locale) -> gtk::Button {
+    let label = locale.dynamic(gtk::Label::new(None), "label");
+    label.set(text::EDIT_SHORTCUTS);
+    let button = super::button("document-edit-symbolic", &label.widget, "shortcut-settings");
+    locale.bind(&button, "tooltip-text", text::SHORTCUT_HINT);
     button.connect_clicked(move |button| {
         let settings = gio::AppInfo::create_from_commandline(
             format!(
@@ -99,7 +110,7 @@ fn settings_button() -> gtk::Button {
         let context = button.display().app_launch_context();
         if let Err(error) = settings.and_then(|app| app.launch(&[], Some(&context))) {
             eprintln!("Failed to open shortcut settings: {error}");
-            label.set_text("Не удалось открыть настройки GNOME");
+            label.set(text::SHORTCUT_ERROR);
         }
     });
     button

@@ -1,12 +1,18 @@
 use gtk::{glib, prelude::*};
 
+mod app_menu;
+mod capsule;
 mod dictionary;
+mod locale;
 mod models;
 mod shortcuts;
+mod text;
 mod transcript;
+mod tray;
 mod waveform;
 mod window;
 
+pub use text::shortcut_labels;
 pub use window::{Mode, Window};
 
 fn button(icon: &str, label: &gtk::Label, style: &str) -> gtk::Button {
@@ -20,6 +26,17 @@ fn button(icon: &str, label: &gtk::Label, style: &str) -> gtk::Button {
     button
 }
 
+fn settings_list(content: &gtk::Box) -> gtk::ScrolledWindow {
+    let scroll = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .min_content_height(180)
+        .vexpand(true)
+        .child(content)
+        .build();
+    scroll.add_css_class("settings-list");
+    scroll
+}
+
 struct SettingsPage {
     open: gtk::Button,
     body: gtk::Box,
@@ -27,7 +44,13 @@ struct SettingsPage {
 }
 
 impl SettingsPage {
-    fn new(pages: &gtk::Stack, panel: &gtk::Box, title: &str, icon: &str) -> Self {
+    fn new(
+        pages: &gtk::Stack,
+        panel: &gtk::Box,
+        locale: &locale::Locale,
+        title: text::Text,
+        icon: &str,
+    ) -> Self {
         let open = gtk::Button::new();
         open.add_css_class("settings-row");
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
@@ -35,7 +58,7 @@ impl SettingsPage {
         glyph.set_pixel_size(18);
         glyph.add_css_class("accent");
         row.append(&glyph);
-        row.append(&gtk::Label::new(Some(title)));
+        row.append(&locale.label(title.clone()));
         let summary = gtk::Label::builder()
             .hexpand(true)
             .xalign(1.)
@@ -55,9 +78,9 @@ impl SettingsPage {
         let header = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         let back = gtk::Button::from_icon_name("go-previous-symbolic");
         back.add_css_class("flat");
-        back.set_tooltip_text(Some("Вернуться к диктовке"));
+        locale.bind(&back, "tooltip-text", text::BACK);
         header.append(&back);
-        let title = gtk::Label::new(Some(title));
+        let title = locale.label(title);
         title.add_css_class("page-title");
         header.append(&title);
         body.append(&header);

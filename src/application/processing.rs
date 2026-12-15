@@ -1,5 +1,5 @@
-use super::Postprocessing;
-use crate::domain::{Dictionary, ResultText, ReviewReason};
+use super::{Editor, Postprocessing};
+use crate::domain::{Dictionary, EditFailure, ResultText};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug)]
@@ -29,7 +29,7 @@ pub fn process_recording(
     dictionary: &Dictionary,
     recognize: impl FnOnce(&Dictionary) -> Result<Transcription, Failure>,
     postprocessing: &Postprocessing,
-    revise: impl FnOnce(&str, &str) -> Option<String>,
+    revise: impl FnOnce(&Editor, &str) -> Result<String, EditFailure>,
 ) -> Result<ResultText, Failure> {
     let transcript = recognize(dictionary)?;
     let raw = transcript.text;
@@ -38,7 +38,7 @@ pub fn process_recording(
     }
     let result = match postprocessing {
         Postprocessing::Disabled => ResultText::without_revision(&raw, dictionary),
-        Postprocessing::Unavailable => ResultText::for_review(raw, ReviewReason::Settings),
+        Postprocessing::Unavailable(failure) => ResultText::prepare(raw, Err(*failure), dictionary),
         Postprocessing::Enabled(model) => {
             let edited = revise(model, &raw);
             ResultText::prepare(raw, edited, dictionary)

@@ -1,14 +1,81 @@
+use super::{
+    ApiBase, ApiKeys, CompatibleEditor, ConnectionError, KeyAccount, ServerKey, ServerModelId,
+};
+use crate::domain::EditFailure;
 use async_channel::{Receiver, Sender};
+use futures_lite::future::BoxedLocal;
 use serde::{Deserialize, Serialize};
-use std::{cell::RefCell, sync::Arc, thread};
+use std::{
+    cell::{Cell, RefCell},
+    cmp::Reverse,
+    collections::HashSet,
+    sync::Arc,
+    thread,
+};
 
 pub const DEFAULT_EDITOR: &str = "qwen3.5:9b";
 const DEFAULT_WHISPER: &str = "large-v3";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CloudProvider {
+    OpenAI,
+    Anthropic,
+}
+
+impl CloudProvider {
+    pub const ALL: [Self; 2] = [Self::OpenAI, Self::Anthropic];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::OpenAI => "OpenAI",
+            Self::Anthropic => "Claude",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Editor {
+    Ollama(String),
+    Cloud {
+        provider: CloudProvider,
+        model: String,
+    },
+    Compatible(CompatibleEditor),
+}
+
+impl From<&str> for Editor {
+    fn from(tag: &str) -> Self {
+        Self::Ollama(tag.to_owned())
+    }
+}
+
+impl Editor {
+    pub fn provider(&self) -> Option<CloudProvider> {
+        match self {
+            Self::Ollama(_) | Self::Compatible(_) => None,
+            Self::Cloud { provider, .. } => Some(*provider),
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Ollama(tag) => tag,
+            Self::Cloud { model, .. } => model,
+            Self::Compatible(server) => server.model.as_str(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ModelSettings {
     whisper: String,
-    editor: String,
+    editor: Editor,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    inactive_server: Option<CompatibleEditor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending_key_removal: Option<ServerKey>,
     postprocessing: bool,
 }
 
@@ -17,6 +84,8 @@ impl Default for ModelSettings {
         Self {
             whisper: DEFAULT_WHISPER.into(),
             editor: DEFAULT_EDITOR.into(),
+            inactive_server: None,
+            pending_key_removal: None,
             postprocessing: true,
         }
     }
@@ -26,12 +95,76 @@ impl ModelSettings {
     pub fn selected(&self, kind: ModelKind) -> &str {
         match kind {
             ModelKind::Whisper => &self.whisper,
-            ModelKind::Editor => &self.editor,
+            ModelKind::Editor => self.editor.name(),
         }
     }
 
-    pub fn enabled_editor(&self) -> Option<&str> {
+    pub fn editor(&self) -> &Editor {
+        &self.editor
+    }
+
+    pub fn enabled_editor(&self) -> Option<&Editor> {
         self.postprocessing.then_some(&self.editor)
+    }
+
+    pub fn server(&self) -> Option<&CompatibleEditor> {
+        match &self.editor {
+            Editor::Compatible(server) => Some(server),
+            _ => self.inactive_server.as_ref(),
+        }
+    }
+
+    pub fn pending_key_removal(&self) -> Option<&ApiBase> {
+        self.pending_key_removal.as_ref().map(|key| &key.base_url)
+    }
+
+    pub fn local_selection(&self, kind: ModelKind) -> Option<&str> {
+        match kind {
+            ModelKind::Editor if !matches!(self.editor, Editor::Ollama(_)) => None,
+            _ => Some(self.selected(kind)),
+        }
+    }
+
+    fn change_editor(&mut self, editor: Editor) {
+        let previous = std::mem::replace(&mut self.editor, editor);
+        if matches!(self.editor, Editor::Compatible(_)) {
+            self.inactive_server = None;
+        } else if let Editor::Compatible(server) = previous {
+            self.inactive_server = Some(server);
+        }
+    }
+
+    fn disable_editor(&mut self) {
+        self.change_editor(DEFAULT_EDITOR.into());
+        self.postprocessing = false;
+    }
+
+    fn set_postprocessing(&mut self, enabled: bool) {
+        self.postprocessing = enabled;
+    }
+
+    fn stage_key(&mut self, key: ServerKey) {
+        self.pending_key_removal = Some(key);
+    }
+
+    fn select_server(&mut self, server: CompatibleEditor) {
+        self.pending_key_removal = self
+            .server()
+            .and_then(CompatibleEditor::key)
+            .filter(|old| Some(old) != server.key().as_ref());
+        self.change_editor(Editor::Compatible(server));
+    }
+
+    fn forget_server(&mut self) {
+        self.pending_key_removal = self.server().and_then(CompatibleEditor::key);
+        if matches!(self.editor, Editor::Compatible(_)) {
+            self.disable_editor();
+        }
+        self.inactive_server = None;
+    }
+
+    fn confirm_key_removal(&mut self) {
+        self.pending_key_removal = None;
     }
 
     fn select(&mut self, model: &Model) -> Result<(), ModelError> {
@@ -39,8 +172,8 @@ impl ModelSettings {
             return Err(ModelError::NotInstalled);
         }
         match &model.id {
-            ModelId::Whisper(name) => self.whisper = (*name).into(),
-            ModelId::Editor(tag) => self.editor.clone_from(tag),
+            ModelId::Whisper(name) => self.whisper.clone_from(name),
+            ModelId::Editor(tag) => self.change_editor(Editor::Ollama(tag.clone())),
         }
         Ok(())
     }
@@ -48,8 +181,8 @@ impl ModelSettings {
 
 pub enum Postprocessing {
     Disabled,
-    Unavailable,
-    Enabled(String),
+    Unavailable(EditFailure),
+    Enabled(Editor),
 }
 
 pub struct ProcessingPlan {
@@ -63,15 +196,43 @@ pub enum ModelKind {
     Editor,
 }
 
+#[derive(Clone)]
 pub(crate) enum ModelId {
-    Whisper(&'static str),
+    Whisper(String),
     Editor(String),
 }
 
+#[derive(Clone)]
 pub struct Model {
     pub(crate) id: ModelId,
     pub bytes: u64,
     pub(crate) installed: bool,
+    pub(crate) family_updated_at: Option<i64>,
+}
+
+pub enum CatalogState {
+    Updating,
+    Ready,
+    Cached,
+    InstalledOnly,
+    OllamaUnavailable,
+}
+
+pub struct ModelCatalog {
+    pub models: Vec<Model>,
+    pub state: CatalogState,
+}
+
+impl ModelCatalog {
+    pub fn sort_for_selection(&mut self, selected: Option<&str>) {
+        self.models.sort_by_key(|model| {
+            (
+                !model.is_selected(selected),
+                !model.installed,
+                Reverse(model.family_updated_at),
+            )
+        });
+    }
 }
 
 impl Model {
@@ -85,16 +246,30 @@ impl Model {
     pub fn installed(&self) -> bool {
         self.installed
     }
+
+    pub fn is_selected(&self, selected: Option<&str>) -> bool {
+        self.installed && Some(self.name()) == selected
+    }
 }
 
 #[derive(Debug)]
 pub enum ModelError {
     Settings,
     NotInstalled,
-    Ollama,
+    Incompatible,
     Download,
     Storage,
     Checksum,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum CloudError {
+    Keyring,
+    Access,
+    Limit,
+    Unavailable,
+    NoModels,
+    Superseded,
 }
 
 pub enum Download {
@@ -106,7 +281,12 @@ pub trait ModelStore: Send + Sync {
     fn load(&self) -> Result<ModelSettings, ModelError>;
     fn whisper_path(&self, id: &str) -> Option<String>;
     fn save(&self, settings: &ModelSettings) -> Result<(), ModelError>;
-    fn list(&self, kind: ModelKind) -> Result<Vec<Model>, ModelError>;
+    fn list(&self, kind: ModelKind, preview: &dyn Fn(Vec<Model>)) -> ModelCatalog;
+    fn cloud_models(
+        &self,
+        provider: CloudProvider,
+        key: Option<String>,
+    ) -> BoxedLocal<Result<Option<Vec<String>>, CloudError>>;
     fn download(
         &self,
         kind: ModelKind,
@@ -117,21 +297,35 @@ pub trait ModelStore: Send + Sync {
 
 pub struct ModelService {
     store: Arc<dyn ModelStore>,
+    keys: Box<dyn ApiKeys>,
+    saving_keys: RefCell<HashSet<CloudProvider>>,
+    revision: Cell<u64>,
     settings: RefCell<Option<ModelSettings>>,
     pub whisper_override: Option<String>,
 }
 
 impl ModelService {
-    pub fn open(store: impl ModelStore + 'static, whisper_override: Option<String>) -> Self {
+    pub fn open(
+        store: impl ModelStore + 'static,
+        keys: impl ApiKeys + 'static,
+        whisper_override: Option<String>,
+    ) -> Self {
         Self {
             settings: RefCell::new(store.load().ok()),
             store: Arc::new(store),
+            keys: Box::new(keys),
+            saving_keys: RefCell::default(),
+            revision: Cell::default(),
             whisper_override,
         }
     }
 
     pub fn settings(&self) -> Option<ModelSettings> {
         self.settings.borrow().clone()
+    }
+
+    pub fn saved_server(&self) -> Option<CompatibleEditor> {
+        self.settings.borrow().as_ref()?.server().cloned()
     }
 
     pub fn whisper_path(&self) -> Option<String> {
@@ -142,11 +336,20 @@ impl ModelService {
         })
     }
 
-    pub fn plan(&self) -> Option<ProcessingPlan> {
+    pub fn begin_dictation(&self) -> Option<ProcessingPlan> {
+        self.revision.update(|n| n + 1);
         let postprocessing = match self.settings() {
-            None => Postprocessing::Unavailable,
-            Some(settings) if settings.postprocessing => Postprocessing::Enabled(settings.editor),
-            Some(_) => Postprocessing::Disabled,
+            None => Postprocessing::Unavailable(EditFailure::Settings),
+            Some(settings) if !settings.postprocessing => Postprocessing::Disabled,
+            Some(settings)
+                if settings
+                    .editor
+                    .provider()
+                    .is_some_and(|p| self.saving_keys.borrow().contains(&p)) =>
+            {
+                Postprocessing::Unavailable(EditFailure::KeyChange)
+            }
+            Some(settings) => Postprocessing::Enabled(settings.editor),
         };
         Some(ProcessingPlan {
             path: self.whisper_path()?,
@@ -162,23 +365,126 @@ impl ModelService {
 
     pub fn set_postprocessing(&self, enabled: bool) -> Result<(), ModelError> {
         let mut settings = self.settings().ok_or(ModelError::Settings)?;
-        settings.postprocessing = enabled;
+        settings.set_postprocessing(enabled);
         self.save(settings)
     }
 
-    fn save(&self, settings: ModelSettings) -> Result<(), ModelError> {
-        self.store.save(&settings)?;
-        self.settings.replace(Some(settings));
-        Ok(())
+    pub fn select_cloud(&self, provider: CloudProvider, model: String) -> Result<(), ModelError> {
+        let mut settings = self.settings().ok_or(ModelError::Settings)?;
+        settings.change_editor(Editor::Cloud { provider, model });
+        self.save(settings)
     }
 
-    pub async fn list(&self, kind: ModelKind) -> Result<Vec<Model>, ModelError> {
+    pub fn cloud_models(
+        &self,
+        provider: CloudProvider,
+    ) -> BoxedLocal<Result<Option<Vec<String>>, CloudError>> {
+        self.store.cloud_models(provider, None)
+    }
+
+    pub async fn connect_cloud(
+        &self,
+        provider: CloudProvider,
+        key: String,
+    ) -> Result<Vec<String>, CloudError> {
+        let revision = self.revision.get();
+        let key = key.trim().to_owned();
+        let models = self
+            .store
+            .cloud_models(provider, Some(key.clone()))
+            .await?
+            .ok_or(CloudError::NoModels)?;
+        if self.revision.get() != revision || !self.saving_keys.borrow_mut().insert(provider) {
+            return Err(CloudError::Superseded);
+        }
+        let saved = self.keys.save(KeyAccount::Provider(provider), key).await;
+        self.saving_keys.borrow_mut().remove(&provider);
+        saved.map_err(|_| CloudError::Keyring)?;
+        Ok(models)
+    }
+
+    pub async fn select_server(
+        &self,
+        base_url: ApiBase,
+        model: ServerModelId,
+        key: String,
+        saved: impl FnOnce(),
+    ) -> Result<(), ConnectionError> {
+        let mut settings = self.server_settings()?;
+        let key = key.trim();
+        let server = CompatibleEditor::select(base_url, model, !key.is_empty(), settings.server());
+        if let Some(account) = server.key().filter(|_| !key.is_empty()) {
+            // После сбоя между записью ключа и выбором модели нужно знать, какой ключ удалить.
+            settings.stage_key(account.clone());
+            self.save(settings.clone())
+                .map_err(|_| ConnectionError::Settings)?;
+            let revision = self.revision.get();
+            if let Err(error) = self
+                .keys
+                .save(KeyAccount::Server(account), key.to_owned())
+                .await
+            {
+                self.confirm_key_removal()?;
+                return Err(error);
+            }
+            if revision != self.revision.get() {
+                self.remove_pending_key().await?;
+                return Err(ConnectionError::Superseded);
+            }
+        }
+        settings.select_server(server);
+        if self.save(settings).is_err() {
+            self.remove_pending_key().await?;
+            return Err(ConnectionError::Settings);
+        }
+        saved();
+        self.remove_pending_key().await
+    }
+
+    pub async fn forget_server(&self, saved: impl FnOnce()) -> Result<(), ConnectionError> {
+        let mut settings = self.server_settings()?;
+        settings.forget_server();
+        self.save(settings).map_err(|_| ConnectionError::Settings)?;
+        saved();
+        self.remove_pending_key().await
+    }
+
+    pub async fn remove_pending_key(&self) -> Result<(), ConnectionError> {
+        let settings = self.settings().ok_or(ConnectionError::Settings)?;
+        let Some(key) = settings.pending_key_removal else {
+            return Ok(());
+        };
+        self.keys.remove(KeyAccount::Server(key)).await?;
+        self.confirm_key_removal()
+    }
+
+    pub async fn disconnect(
+        &self,
+        provider: CloudProvider,
+        disabled: impl FnOnce(),
+    ) -> Result<(), ConnectionError> {
+        let mut settings = self.settings().ok_or(ConnectionError::Settings)?;
+        if settings.editor().provider() == Some(provider) {
+            settings.disable_editor();
+            self.save(settings).map_err(|_| ConnectionError::Settings)?;
+            disabled();
+        }
+        self.keys.remove(KeyAccount::Provider(provider)).await
+    }
+
+    pub fn list(&self, kind: ModelKind) -> Receiver<ModelCatalog> {
         let store = self.store.clone();
-        let (sender, receiver) = async_channel::bounded(1);
+        let (sender, receiver) = async_channel::bounded(2);
         thread::spawn(move || {
-            let _ = sender.send_blocking(store.list(kind));
+            let result = store.list(kind, &|models| {
+                let _ = sender.send_blocking(ModelCatalog {
+                    models,
+                    state: CatalogState::Updating,
+                });
+            });
+            let _ = sender.send_blocking(result);
         });
-        receiver.recv().await.map_err(|_| ModelError::Download)?
+        receiver
     }
 
     pub fn download(&self, kind: ModelKind, id: String) -> Receiver<Download> {
@@ -190,30 +496,76 @@ impl ModelService {
         });
         receiver
     }
+
+    fn confirm_key_removal(&self) -> Result<(), ConnectionError> {
+        let mut settings = self.settings().ok_or(ConnectionError::Settings)?;
+        settings.confirm_key_removal();
+        self.save(settings).map_err(|_| ConnectionError::Settings)
+    }
+
+    fn server_settings(&self) -> Result<ModelSettings, ConnectionError> {
+        let settings = self.settings().ok_or(ConnectionError::Settings)?;
+        if settings.pending_key_removal.is_some() {
+            return Err(ConnectionError::Removal);
+        }
+        Ok(settings)
+    }
+
+    fn save(&self, settings: ModelSettings) -> Result<(), ModelError> {
+        self.store.save(&settings)?;
+        self.revision.update(|n| n + 1);
+        self.settings.replace(Some(settings));
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{application::process_recording, domain::Dictionary};
+    use crate::application::{KeySlot, parse_dictionary, process_recording};
+    use futures_lite::future::{self, BoxedLocal, block_on};
+    use std::{pin::pin, rc::Rc};
 
-    struct UnreadableSettings;
+    #[derive(Default)]
+    struct TestStore {
+        initial: Option<ModelSettings>,
+        reject_editor_change: bool,
+    }
 
-    impl ModelStore for UnreadableSettings {
+    impl ModelStore for TestStore {
         fn load(&self) -> Result<ModelSettings, ModelError> {
-            Err(ModelError::Settings)
-        }
-
-        fn save(&self, _: &ModelSettings) -> Result<(), ModelError> {
-            panic!("Cannot overwrite unreadable settings")
+            self.initial.clone().ok_or(ModelError::Settings)
         }
 
         fn whisper_path(&self, _: &str) -> Option<String> {
             Some("/models/whisper.bin".into())
         }
 
-        fn list(&self, _: ModelKind) -> Result<Vec<Model>, ModelError> {
+        fn save(&self, settings: &ModelSettings) -> Result<(), ModelError> {
+            let initial = self
+                .initial
+                .as_ref()
+                .expect("Cannot overwrite unreadable settings");
+            if self.reject_editor_change && initial.editor() != settings.editor() {
+                Err(ModelError::Settings)
+            } else {
+                Ok(())
+            }
+        }
+
+        fn list(&self, _: ModelKind, _: &dyn Fn(Vec<Model>)) -> ModelCatalog {
             unreachable!()
+        }
+
+        fn cloud_models(
+            &self,
+            _: CloudProvider,
+            _: Option<String>,
+        ) -> BoxedLocal<Result<Option<Vec<String>>, CloudError>> {
+            Box::pin(async {
+                future::yield_now().await;
+                Ok(Some(vec!["cloud-model".into()]))
+            })
         }
 
         fn download(&self, _: ModelKind, _: &str, _: &Sender<Download>) -> Result<(), ModelError> {
@@ -221,29 +573,274 @@ mod tests {
         }
     }
 
+    #[derive(Clone, Default)]
+    struct TestKeys {
+        slots: Rc<RefCell<Vec<KeySlot>>>,
+        locked: Rc<Cell<bool>>,
+        saved_provider: Rc<Cell<Option<CloudProvider>>>,
+    }
+
+    impl ApiKeys for TestKeys {
+        fn save(&self, account: KeyAccount, _: String) -> BoxedLocal<Result<(), ConnectionError>> {
+            let keys = self.clone();
+            Box::pin(async move {
+                future::yield_now().await;
+                match account {
+                    KeyAccount::Provider(provider) => keys.saved_provider.set(Some(provider)),
+                    KeyAccount::Server(server) => {
+                        assert!(!keys.slots.borrow().contains(&server.key_slot));
+                        keys.slots.borrow_mut().push(server.key_slot);
+                    }
+                }
+                Ok(())
+            })
+        }
+
+        fn remove(&self, account: KeyAccount) -> BoxedLocal<Result<(), ConnectionError>> {
+            let keys = self.clone();
+            Box::pin(async move {
+                if keys.locked.get() {
+                    return Err(ConnectionError::Removal);
+                }
+                let KeyAccount::Server(server) = account else {
+                    unreachable!()
+                };
+                keys.slots
+                    .borrow_mut()
+                    .retain(|slot| *slot != server.key_slot);
+                Ok(())
+            })
+        }
+    }
+
+    fn server() -> CompatibleEditor {
+        CompatibleEditor::select(
+            "https://example.com/api/v1/".to_owned().try_into().unwrap(),
+            ServerModelId::parse(DEFAULT_EDITOR).unwrap(),
+            true,
+            None,
+        )
+    }
+
+    #[test]
+    fn replacing_a_provider_key_never_switches_accounts_mid_dictation() {
+        let provider = CloudProvider::OpenAI;
+        let keys = TestKeys::default();
+        let store = TestStore {
+            initial: Some(ModelSettings::default()),
+            reject_editor_change: false,
+        };
+        let models = ModelService::open(store, keys.clone(), None);
+        models.select_cloud(provider, "cloud-model".into()).unwrap();
+
+        let mut checking = pin!(models.connect_cloud(provider, "first".into()));
+        assert!(block_on(future::poll_once(&mut checking)).is_none());
+        let plan = models.begin_dictation().unwrap();
+        assert_eq!(block_on(checking), Err(CloudError::Superseded));
+        assert_eq!(keys.saved_provider.get(), None);
+        assert!(matches!(
+            plan.postprocessing,
+            Postprocessing::Enabled(Editor::Cloud { .. })
+        ));
+
+        let mut saving = pin!(models.connect_cloud(provider, "second".into()));
+        assert!(block_on(future::poll_once(&mut saving)).is_none());
+        assert!(block_on(future::poll_once(&mut saving)).is_none());
+        let plan = models.begin_dictation().unwrap();
+        block_on(saving).unwrap();
+        let result = process_recording(
+            &parse_dictionary("Voxa = вокса"),
+            |_| Ok("Привет, вокса".into()),
+            &plan.postprocessing,
+            |_, _| panic!("Unexpected request during key change"),
+        )
+        .unwrap();
+        assert_eq!(result.edit_failure(), Some(EditFailure::KeyChange));
+        assert_eq!(result.text(), "Привет, Voxa");
+        assert!(result.may_insert());
+        assert_eq!(keys.saved_provider.get(), Some(provider));
+        assert!(matches!(
+            models.begin_dictation().unwrap().postprocessing,
+            Postprocessing::Enabled(Editor::Cloud { .. })
+        ));
+    }
+
+    #[test]
+    fn a_pending_server_selection_cannot_redirect_a_started_dictation() {
+        let keys = TestKeys::default();
+        let store = TestStore {
+            initial: Some(ModelSettings::default()),
+            reject_editor_change: false,
+        };
+        let models = ModelService::open(store, keys.clone(), None);
+        let mut selection = pin!(models.select_server(
+            server().base_url,
+            ServerModelId::parse("remote").unwrap(),
+            "test".into(),
+            || panic!("Stale selection saved")
+        ));
+        assert!(block_on(future::poll_once(&mut selection)).is_none());
+        let plan = models.begin_dictation().unwrap();
+        assert_eq!(block_on(selection), Err(ConnectionError::Superseded));
+        assert!(matches!(
+            plan.postprocessing,
+            Postprocessing::Enabled(Editor::Ollama(_))
+        ));
+        assert!(models.settings().unwrap().server().is_none());
+        assert!(keys.slots.borrow().is_empty());
+    }
+
+    #[test]
+    fn cancelling_a_selection_keeps_the_staged_key_retriable() {
+        let keys = TestKeys::default();
+        let store = TestStore {
+            initial: Some(ModelSettings::default()),
+            reject_editor_change: false,
+        };
+        let models = ModelService::open(store, keys.clone(), None);
+        let mut selection = pin!(models.select_server(
+            server().base_url,
+            ServerModelId::parse("remote").unwrap(),
+            "test".into(),
+            || panic!("Stale selection saved")
+        ));
+        assert!(block_on(future::poll_once(&mut selection)).is_none());
+        models.set_postprocessing(false).unwrap();
+        keys.locked.set(true);
+        assert_eq!(block_on(selection), Err(ConnectionError::Removal));
+        let settings = models.settings().unwrap();
+        assert_eq!(settings.pending_key_removal(), Some(&server().base_url));
+        assert!(settings.server().is_none());
+        keys.locked.set(false);
+        block_on(models.remove_pending_key()).unwrap();
+        assert!(keys.slots.borrow().is_empty());
+        assert!(models.settings().unwrap().enabled_editor().is_none());
+    }
+
+    #[test]
+    fn a_failed_settings_write_preserves_the_active_key() {
+        let keys = TestKeys::default();
+        keys.slots.borrow_mut().push(KeySlot::Primary);
+        let mut initial = ModelSettings::default();
+        initial.change_editor(Editor::Compatible(server()));
+        let store = TestStore {
+            initial: Some(initial),
+            reject_editor_change: true,
+        };
+        let models = ModelService::open(store, keys.clone(), None);
+        let result = block_on(models.select_server(
+            server().base_url,
+            ServerModelId::parse("other").unwrap(),
+            "test".into(),
+            || panic!("Failed selection saved"),
+        ));
+        assert_eq!(result, Err(ConnectionError::Settings));
+        assert_eq!(*keys.slots.borrow(), [KeySlot::Primary]);
+        assert_eq!(models.settings().unwrap().editor().name(), DEFAULT_EDITOR);
+    }
+
+    #[test]
+    fn failed_removal_can_be_retried_after_restart_without_enabling_editing() {
+        let keys = TestKeys::default();
+        keys.slots.borrow_mut().push(KeySlot::Primary);
+        let mut initial = ModelSettings::default();
+        initial.change_editor(Editor::Compatible(server()));
+        let store = TestStore {
+            initial: Some(initial),
+            reject_editor_change: false,
+        };
+        let models = ModelService::open(store, keys.clone(), None);
+        keys.locked.set(true);
+        assert_eq!(
+            block_on(models.forget_server(|| {})),
+            Err(ConnectionError::Removal)
+        );
+        assert!(models.settings().unwrap().enabled_editor().is_none());
+        let saved = serde_json::to_string(&models.settings().unwrap()).unwrap();
+        let store = TestStore {
+            initial: Some(serde_json::from_str(&saved).unwrap()),
+            reject_editor_change: false,
+        };
+        let models = ModelService::open(store, keys.clone(), None);
+        assert!(models.settings().unwrap().pending_key_removal().is_some());
+        keys.locked.set(false);
+        block_on(models.remove_pending_key()).unwrap();
+        assert!(models.settings().unwrap().pending_key_removal().is_none());
+        assert!(keys.slots.borrow().is_empty());
+        assert!(models.settings().unwrap().server().is_none());
+    }
+
     #[test]
     fn unreadable_settings_allow_manual_copy_only() {
-        let models = ModelService::open(UnreadableSettings, None);
-        let plan = models.plan().unwrap();
+        let models = ModelService::open(TestStore::default(), TestKeys::default(), None);
+        let plan = models.begin_dictation().unwrap();
         let result = process_recording(
-            &Dictionary::default(),
-            |_| Ok("Привет".into()),
+            &parse_dictionary("Voxa = вокса"),
+            |_| Ok("Привет, вокса".into()),
             &plan.postprocessing,
             |_, _| panic!("Unexpected Ollama request"),
         )
         .unwrap();
-        assert_eq!(result.text(), "Привет");
+        assert_eq!(result.text(), "Привет, Voxa");
         assert!(!result.may_insert());
         assert!(models.set_postprocessing(false).is_err());
+    }
+
+    #[test]
+    fn existing_local_and_new_cloud_selections_keep_their_provider() {
+        let mut settings: ModelSettings = serde_json::from_str(
+            r#"{"whisper":"large-v3","editor":"qwen3.5:9b","postprocessing":true}"#,
+        )
+        .unwrap();
+        assert!(matches!(settings.enabled_editor(), Some(Editor::Ollama(_))));
+        settings.editor = Editor::Cloud {
+            provider: CloudProvider::Anthropic,
+            model: "claude-test".into(),
+        };
+        let saved = serde_json::to_string(&settings).unwrap();
+        let mut restored: ModelSettings = serde_json::from_str(&saved).unwrap();
+        assert_eq!(
+            restored.enabled_editor().unwrap().provider(),
+            Some(CloudProvider::Anthropic)
+        );
+        restored.postprocessing = false;
+        assert!(restored.enabled_editor().is_none());
+        restored
+            .select(&Model {
+                id: ModelId::Editor(DEFAULT_EDITOR.into()),
+                bytes: 42,
+                installed: true,
+                family_updated_at: None,
+            })
+            .unwrap();
+        assert_eq!(restored.editor().provider(), None);
+    }
+
+    #[test]
+    fn switching_editors_keeps_the_server_without_selecting_a_local_namesake() {
+        let mut settings = ModelSettings::default();
+        settings.change_editor(Editor::Compatible(server()));
+        assert_eq!(settings.local_selection(ModelKind::Editor), None);
+        settings.change_editor(Editor::Ollama(DEFAULT_EDITOR.into()));
+        let saved = serde_json::to_string(&settings).unwrap();
+        let restored: ModelSettings = serde_json::from_str(&saved).unwrap();
+        assert_eq!(
+            restored.local_selection(ModelKind::Editor),
+            Some(DEFAULT_EDITOR)
+        );
+        let server = restored.server().unwrap();
+        assert_eq!(server.base_url.as_str(), "https://example.com/api/v1");
+        assert!(server.has_key);
     }
 
     #[test]
     fn only_installed_models_change_their_own_selection() {
         let mut settings = ModelSettings::default();
         let mut model = Model {
-            id: ModelId::Whisper("tiny"),
+            id: ModelId::Whisper("tiny".into()),
             bytes: 42,
             installed: false,
+            family_updated_at: None,
         };
         assert!(matches!(
             settings.select(&model),
@@ -253,6 +850,6 @@ mod tests {
         model.installed = true;
         settings.select(&model).unwrap();
         assert_eq!(settings.whisper, "tiny");
-        assert_eq!(settings.editor, DEFAULT_EDITOR);
+        assert_eq!(settings.editor.name(), DEFAULT_EDITOR);
     }
 }

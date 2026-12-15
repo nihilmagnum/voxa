@@ -3,59 +3,81 @@ use regex::Regex;
 use std::sync::LazyLock;
 
 pub(crate) const CORRECTIONS: &[&[&str]] = &[&["ой"], &["точнее"], &["sorry"], &["i", "mean"]];
+pub(crate) const FILLERS: &[&str] = &["ну", "э", "эм", "ээ", "um", "uh"];
 
-#[derive(Clone, Copy)]
-pub enum ReviewReason {
-    Revision,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditFailure {
+    Local,
+    Rejected,
+    Cloud,
+    CloudAccess,
+    CloudLimit,
+    CredentialsUnavailable,
+    KeyChange,
     Settings,
-    SpeechEnding,
 }
 
 pub struct ResultText {
     text: String,
-    review: Option<ReviewReason>,
+    edit_failure: Option<EditFailure>,
+    needs_ending_review: bool,
 }
 
 impl ResultText {
-    pub(crate) fn without_revision(raw: &str, dictionary: &Dictionary) -> Self {
+    fn new(text: String) -> Self {
         Self {
-            text: dictionary.apply(raw),
-            review: None,
+            text,
+            edit_failure: None,
+            needs_ending_review: false,
         }
     }
 
-    pub fn prepare(raw: String, edited: Option<String>, dictionary: &Dictionary) -> Self {
-        if let Some(edited) = edited {
-            let text = dictionary.apply(&edited);
-            if preserves_words(&dictionary.apply(&raw), &text) {
-                return Self { text, review: None };
-            }
+    pub(crate) fn without_revision(raw: &str, dictionary: &Dictionary) -> Self {
+        Self::new(dictionary.apply(raw))
+    }
+
+    fn after_edit_failure(original: String, failure: EditFailure) -> Self {
+        Self {
+            edit_failure: Some(failure),
+            ..Self::new(original)
         }
-        Self::for_review(raw, ReviewReason::Revision)
+    }
+
+    pub fn prepare(
+        raw: String,
+        edited: Result<String, EditFailure>,
+        dictionary: &Dictionary,
+    ) -> Self {
+        let original = dictionary.apply(&raw);
+        let candidate = match edited {
+            Ok(text) => dictionary.apply(&text),
+            Err(failure) => return Self::after_edit_failure(original, failure),
+        };
+        if !preserves_words(&original, &candidate) {
+            return Self::after_edit_failure(original, EditFailure::Rejected);
+        }
+        Self::new(candidate)
     }
 
     pub fn text(&self) -> &str {
         &self.text
     }
 
-    pub(crate) fn for_review(text: String, reason: ReviewReason) -> Self {
-        Self {
-            text,
-            review: Some(reason),
-        }
+    pub fn edit_failure(&self) -> Option<EditFailure> {
+        self.edit_failure
     }
 
-    pub(crate) fn require_ending_review(mut self) -> Self {
-        self.review.get_or_insert(ReviewReason::SpeechEnding);
-        self
-    }
-
-    pub fn review_reason(&self) -> Option<ReviewReason> {
-        self.review
+    pub fn needs_ending_review(&self) -> bool {
+        self.needs_ending_review
     }
 
     pub fn may_insert(&self) -> bool {
-        self.review.is_none()
+        !self.needs_ending_review && self.edit_failure != Some(EditFailure::Settings)
+    }
+
+    pub(crate) fn require_ending_review(mut self) -> Self {
+        self.needs_ending_review = true;
+        self
     }
 }
 
@@ -212,7 +234,7 @@ fn preserves_words(original: &str, edited: &str) -> bool {
 fn is_disfluency(before: &[Token], skipped: &[Token]) -> bool {
     let words = skipped
         .iter()
-        .filter(|word| !matches!(word.key.as_str(), "ну" | "э" | "эм" | "ээ" | "um" | "uh"));
+        .filter(|word| !FILLERS.contains(&word.key.as_str()));
     repeats_suffix(before, words)
 }
 

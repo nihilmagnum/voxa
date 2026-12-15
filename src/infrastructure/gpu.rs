@@ -17,6 +17,18 @@ struct Request {
     context: String,
 }
 
+#[derive(Serialize, Deserialize)]
+enum Reply {
+    Progress(u8),
+    Done(Transcription),
+}
+
+impl Reply {
+    fn send(self) -> io::Result<()> {
+        writeln!(io::stdout().lock(), "{}", serde_json::to_string(&self)?)
+    }
+}
+
 // Ошибки выделения памяти Vulkan могут завершить процесс внутри ggml.
 // До ответа рабочего процесса исходная запись остаётся у вызывающей стороны.
 pub(crate) struct Worker {
@@ -41,7 +53,12 @@ impl Worker {
         Ok(worker)
     }
 
-    pub fn transcribe(&mut self, audio: &Audio, context: String) -> io::Result<Transcription> {
+    pub fn transcribe(
+        &mut self,
+        audio: &Audio,
+        context: String,
+        progress: &impl Fn(u8),
+    ) -> io::Result<Transcription> {
         let input = self.child.stdin.as_mut().unwrap();
         let header = Request {
             audio_bytes: audio.bytes().len(),
@@ -50,8 +67,14 @@ impl Worker {
         writeln!(input, "{}", serde_json::to_string(&header)?)?;
         input.write_all(audio.bytes())?;
         let mut reply = String::new();
-        self.replies.read_line(&mut reply)?;
-        Ok(serde_json::from_str(&reply)?)
+        loop {
+            self.replies.read_line(&mut reply)?;
+            match serde_json::from_str(&reply)? {
+                Reply::Progress(percent) => progress(percent),
+                Reply::Done(text) => return Ok(text),
+            }
+            reply.clear();
+        }
     }
 }
 
@@ -93,10 +116,18 @@ fn serve(path: &str) -> Result<(), Box<dyn std::error::Error>> {
         header.clear();
         let mut audio = vec![0; request.audio_bytes];
         input.read_exact(&mut audio)?;
-        let text = super::speech::decode(&model, state, Audio::from_pcm(audio), &request.context)?;
+        let text = super::speech::decode(
+            &model,
+            state,
+            Audio::from_pcm(audio),
+            &request.context,
+            &|percent| {
+                let _ = Reply::Progress(percent).send();
+            },
+        )?;
         // Резервируем рабочую память до загрузки Ollama, освобождая данные прошлой записи.
         state = model.create_state()?;
-        println!("{}", serde_json::to_string(&text)?);
+        Reply::Done(text).send()?;
     }
     Ok(())
 }

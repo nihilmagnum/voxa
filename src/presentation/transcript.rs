@@ -1,14 +1,19 @@
+use super::{
+    locale::{Locale, Localized},
+    text,
+};
 use gtk::{glib, prelude::*};
 use voxa::application::Event;
 
 pub struct Transcript {
     panel: gtk::Box,
     result: gtk::Label,
-    copy: gtk::Label,
+    copy: Localized<gtk::Label>,
 }
 
 impl Transcript {
     pub fn new(
+        locale: &Locale,
         panel: &gtk::Box,
         events: async_channel::Sender<Event>,
         finish: Option<&gtk::Button>,
@@ -18,6 +23,7 @@ impl Transcript {
         let result = gtk::Label::builder()
             .xalign(0.)
             .yalign(0.)
+            .selectable(true)
             .wrap(true)
             .wrap_mode(gtk::pango::WrapMode::WordChar)
             .build();
@@ -34,7 +40,7 @@ impl Transcript {
         if let Some(finish) = finish {
             let start = super::button(
                 "audio-input-microphone-symbolic",
-                &gtk::Label::new(Some("Новая запись")),
+                &locale.label(text::NEW_RECORDING),
                 "new-recording",
             );
             let start_events = events.clone();
@@ -48,8 +54,9 @@ impl Transcript {
                 .build();
             actions.append(&start);
         }
-        let copy = gtk::Label::new(Some("Копировать"));
-        let copy_button = super::button("edit-copy-symbolic", &copy, "primary");
+        let copy = locale.dynamic(gtk::Label::new(None), "label");
+        copy.set(text::COPY);
+        let copy_button = super::button("edit-copy-symbolic", &copy.widget, "primary");
         copy_button.connect_clicked(move |_| {
             let _ = events.try_send(Event::Copy);
         });
@@ -68,7 +75,7 @@ impl Transcript {
     }
 
     pub fn show(&self, text: &str) {
-        self.copy.set_text("Копировать");
+        self.copy.set(text::COPY);
         self.result.set_text(text);
         self.panel.set_visible(true);
     }
@@ -83,10 +90,10 @@ impl Transcript {
     }
 
     pub fn copied(&self) {
-        self.copy.set_text("Скопировано");
+        self.copy.set(text::COPIED);
         let label = self.copy.clone();
         glib::timeout_add_local_once(std::time::Duration::from_secs(2), move || {
-            label.set_text("Копировать")
+            label.set(text::COPY)
         });
     }
 }

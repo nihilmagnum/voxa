@@ -1,11 +1,16 @@
 mod audio;
+pub mod autostart;
+mod catalog;
 mod child;
+pub mod cloud;
+mod credentials;
 mod dictionary_store;
 mod editor;
 mod focus;
 #[cfg(feature = "vulkan")]
 mod gpu;
 pub mod hotkeys;
+mod language;
 mod microphone;
 mod model_store;
 mod ollama;
@@ -16,9 +21,12 @@ mod speech;
 mod whisper_models;
 
 pub use audio::Audio;
+pub use credentials::Keyring;
 pub use dictionary_store::DictionaryFile;
 pub use editor::revise;
-pub use focus::Focus;
+pub use focus::{Clipboard, Focus};
+pub use language::Language;
+pub use microphone::MicrophoneLevel;
 pub use model_store::LocalModels;
 pub use recorder::{LocalRecorder, Probe};
 pub use runtime::{disable_crash_dumps, initialize_process};

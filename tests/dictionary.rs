@@ -1,31 +1,56 @@
-use voxa::application::{DictionaryError, DictionaryService, DictionaryStore, parse_dictionary};
+use voxa::application::{
+    DictionaryEntry, DictionaryError, DictionaryService, DictionaryStore, parse_dictionary,
+};
 
 struct UnreadableFile;
 
 impl DictionaryStore for UnreadableFile {
-    fn load(&self) -> Result<String, DictionaryError> {
+    fn load(&self) -> Result<Vec<DictionaryEntry>, DictionaryError> {
         Err(DictionaryError::Unreadable)
     }
 
-    fn save(&self, _: &str) -> Result<(), DictionaryError> {
+    fn save(&self, _: &[DictionaryEntry]) -> Result<(), DictionaryError> {
         panic!("An unreadable dictionary must not be overwritten")
     }
 }
 
 #[test]
 fn saving_requires_a_successful_read() {
-    let dictionary = DictionaryService::open(UnreadableFile);
-    assert!(dictionary.initial_terms().is_none());
+    let mut dictionary = DictionaryService::open(UnreadableFile);
+    assert!(dictionary.entries().is_none());
     assert!(matches!(
-        dictionary.save("Voxa"),
+        dictionary.save_entry(None, "Voxa", ["вокса"]),
         Err(DictionaryError::Unreadable)
     ));
 }
 
 #[test]
+fn failed_edit_keeps_the_saved_pronunciation() {
+    struct ReadOnlyFile;
+
+    impl DictionaryStore for ReadOnlyFile {
+        fn load(&self) -> Result<Vec<DictionaryEntry>, DictionaryError> {
+            Ok(vec![DictionaryEntry::new("Voxa", ["вокса"]).unwrap()])
+        }
+
+        fn save(&self, _: &[DictionaryEntry]) -> Result<(), DictionaryError> {
+            Err(DictionaryError::SaveFailed)
+        }
+    }
+
+    let mut service = DictionaryService::open(ReadOnlyFile);
+    assert!(matches!(
+        service.save_entry(Some(0), "VOXA", ["вокса"]),
+        Err(DictionaryError::SaveFailed)
+    ));
+    assert_eq!(service.dictionary().apply("вокса"), "Voxa");
+}
+
+#[test]
 fn only_explicit_variants_join_separate_words() {
-    let dictionary =
-        parse_dictionary("NoSQL\nRabbitMQ = Rabbit MQ | рэббит эм кью\nRabbit\nVoxa = RabbitMQ");
+    let dictionary = parse_dictionary(
+        "NoSQL\nRabbitMQ = Rabbit MQ\nrabbitmq = рэббит эм кью\nRabbit\nVoxa = RabbitMQ",
+    );
     assert_eq!(
         dictionary.terms().collect::<Vec<_>>(),
         ["NoSQL", "RabbitMQ", "Rabbit", "Voxa"]

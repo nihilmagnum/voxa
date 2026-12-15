@@ -20,6 +20,8 @@ enum Backend {
 }
 
 impl Whisper {
+    const WINDOW_SAMPLES: usize = 30 * Audio::RATE;
+
     pub fn load(path: String, executable: impl AsRef<std::ffi::OsStr>) -> Result<Self, Failure> {
         #[cfg(feature = "vulkan")]
         if !super::runtime::cpu_only()
@@ -53,44 +55,54 @@ impl Whisper {
         audio: Audio,
         dictionary: &Dictionary,
     ) -> Result<Transcription, Failure> {
-        if audio.is_empty() {
+        self.recognize_with_progress(audio, dictionary, &|_| {})
+    }
+
+    pub(super) fn recognize_with_progress(
+        &mut self,
+        audio: Audio,
+        dictionary: &Dictionary,
+        progress: &(impl Fn(u8) + Sync),
+    ) -> Result<Transcription, Failure> {
+        if audio.sample_count() == 0 {
             return Ok("".into());
         }
         let context = dictionary.terms().collect::<Vec<_>>().join(", ");
         match &mut self.backend {
             #[cfg(feature = "vulkan")]
-            Backend::Gpu(worker) => match worker.transcribe(&audio, context) {
+            Backend::Gpu(worker) => match worker.transcribe(&audio, context, progress) {
                 Ok(text) => Ok(text),
                 Err(_) => {
                     self.backend = Self::cpu(&self.path).map_err(|_| Failure::Model)?;
-                    self.recognize(audio, dictionary)
+                    self.recognize_with_progress(audio, dictionary, progress)
                 }
             },
             Backend::Cpu(model) => model
                 .create_state()
-                .and_then(|state| decode(model, state, audio, &context))
+                .and_then(|state| decode(model, state, audio, &context, progress))
                 .map_err(|_| Failure::Recognition),
         }
     }
 }
 
-pub(crate) fn decode(
+pub(super) fn decode(
     model: &WhisperContext,
     mut state: whisper_rs::WhisperState,
     audio: Audio,
     context: &str,
+    progress: &(impl Fn(u8) + Sync),
 ) -> Result<Transcription, WhisperError> {
     let samples = audio.samples();
     if samples.is_empty() {
         return Ok("".into());
     }
-    let mut text = transcribe(model, &mut state, &samples, context)?;
+    let mut text = transcribe(model, &mut state, &samples, context, progress)?;
     let ending = state.as_iter().last().and_then(|segment| {
         let end = usize::try_from(segment.end_timestamp()).ok()?;
         untranscribed_ending(&samples, end * (Audio::RATE / 100))
     });
     if let Some(ending) = ending
-        && let Ok(tail) = transcribe(model, &mut state, ending, context)
+        && let Ok(tail) = transcribe(model, &mut state, ending, context, &|_| {})
         && !tail.is_empty()
     {
         text.push(' ');
@@ -119,17 +131,18 @@ fn untranscribed_ending(samples: &[f32], end: usize) -> Option<&[f32]> {
         .then_some(rest)
 }
 
-fn transcribe(
+fn transcribe<F: Fn(u8) + Sync>(
     model: &WhisperContext,
     state: &mut whisper_rs::WhisperState,
     samples: &[f32],
     context: &str,
+    progress: &F,
 ) -> Result<String, WhisperError> {
     let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
     // В длинной диктовке Whisper может повторять предыдущие 30-секундные окна.
     // Без переноса контекста словарь применяется после правки.
     let tokens;
-    if samples.len() > 30 * Audio::RATE {
+    if samples.len() > Whisper::WINDOW_SAMPLES {
         params.set_n_max_text_ctx(0);
     } else if !context.is_empty() {
         tokens = model.tokenize(context, context.len())?;
@@ -141,12 +154,28 @@ fn transcribe(
     params.set_print_timestamps(false);
     params.set_print_special(false);
     params.set_n_threads(std::thread::available_parallelism().map_or(4, |n| n.get().min(8)) as i32);
+    // В whisper-rs 0.16 set_progress_callback_safe оставляет замыкание в памяти.
+    // Синхронный full вызывает обработчик только до возврата, пока ссылка действительна.
+    unsafe {
+        params.set_progress_callback(Some(report_progress::<F>));
+        params.set_progress_callback_user_data(std::ptr::from_ref(progress).cast_mut().cast());
+    }
     state.full(params, samples)?;
     let mut text = String::new();
     for segment in state.as_iter() {
         text.push_str(&segment.to_str_lossy()?);
     }
     Ok(text.trim().to_owned())
+}
+
+unsafe extern "C" fn report_progress<F: Fn(u8) + Sync>(
+    _: *mut whisper_rs::WhisperSysContext,
+    _: *mut whisper_rs::WhisperSysState,
+    percent: i32,
+    data: *mut std::ffi::c_void,
+) {
+    let report = unsafe { &*data.cast::<F>() };
+    report(percent.clamp(0, 100) as u8);
 }
 
 #[test]

@@ -2,6 +2,7 @@
 @define-color muted mix(@theme_fg_color, @theme_bg_color, 0.25);
 @define-color jade mix(#00bc96, @ink, 0.38);
 @define-color coral mix(#fa524c, @ink, 0.25);
+@define-color warning_ink mix(#e89018, @ink, 0.22);
 @define-color line alpha(@ink, 0.10);
 @define-color card shade(@theme_bg_color, 1.16);
 
@@ -28,6 +29,10 @@ window.voxa {
   margin-right: 12px;
 }
 .voxa .panel { margin: 0 26px 26px; }
+.voxa .app-menu { margin: 10px 6px 4px; }
+.voxa .app-menu > label, .voxa .app-menu > box { margin: 0 10px; }
+.voxa .app-menu button { border-radius: 9px; padding: 8px 10px; }
+.voxa .app-menu button:hover { background: alpha(@jade, 0.1); }
 .voxa .stage { margin: 10px 0 12px; }
 .voxa .accent { color: @jade; }
 .voxa .microphone {
@@ -42,7 +47,7 @@ window.voxa {
   background: alpha(@jade, 0.13);
   box-shadow: 0 0 0 8px alpha(@jade, 0.06), 0 0 0 16px alpha(@jade, 0.03);
 }
-.voxa .caption.warning, .voxa .warning { color: mix(#e89018, @ink, 0.22); }
+.voxa .caption.warning, .voxa .warning { color: @warning_ink; }
 .voxa .warning .microphone {
   background: alpha(currentColor, 0.10);
   border-color: alpha(currentColor, 0.25);
@@ -77,7 +82,7 @@ window.voxa {
   border-radius: 16px;
   box-shadow: 0 2px 4px alpha(black, 0.045);
 }
-.voxa .shortcut-row, .voxa button.settings-row {
+.voxa .shortcut-row, .voxa .language-row, .voxa button.settings-row {
   padding: 0 18px;
   min-height: 58px;
   font-weight: 500;
@@ -122,20 +127,78 @@ window.voxa {
 .voxa button.settings-row:hover { background: alpha(@ink, 0.05); }
 .voxa .page-title { font-size: 1.4em; font-weight: 720; }
 .voxa .caption { font-size: 0.93em; }
-.voxa .example { font-family: monospace; font-size: 0.9em; }
-.voxa .terms {
-  border: 1px solid alpha(@ink, 0.19);
-  border-radius: 10px;
+.voxa scrollbar.vertical,
+.voxa scrollbar.vertical range,
+.voxa scrollbar.vertical trough {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
 }
-.voxa .terms:focus-within { border-color: @jade; box-shadow: 0 0 0 1px @jade; }
-.voxa .terms textview, .voxa .terms text {
-  border-radius: 10px;
-  background: @theme_base_color;
+.voxa scrollbar.vertical slider {
+  min-width: 6px;
+  min-height: 32px;
+  margin: 4px 3px;
+  border: 0;
+  border-radius: 12px;
+  box-shadow: none;
+  background: alpha(@ink, 0.29);
 }
+.voxa scrollbar.vertical:hover slider { background: alpha(@ink, 0.49); }
+.voxa scrollbar.vertical slider:active { background: @jade; }
+.voxa .settings-list { min-width: 14px; margin-right: -14px; }
+.voxa .settings-list viewport > box { margin-right: 14px; }
+.voxa .dictionary { padding: 1px 1px 5px; }
+.voxa .word-form { padding: 16px 18px; }
+.voxa .word-label { font-weight: 650; }
+.voxa .word-form entry, .voxa .api-key passwordentry, .voxa .api-key entry {
+  padding: 0 12px;
+  min-height: 36px;
+  border-radius: 9px;
+  border: 1px solid alpha(@ink, 0.16);
+  color: @ink;
+  background: mix(@card, @ink, 0.04);
+  box-shadow: none;
+}
+.voxa .word-form entry:focus-within, .voxa .api-key passwordentry:focus-within, .voxa .api-key entry:focus-within {
+  border-color: @jade;
+  box-shadow: 0 0 0 1px @jade;
+}
+.voxa .word-form entry image, .voxa .api-key passwordentry image { color: @muted; }
+.voxa .api-key button.flat { color: @muted; border-radius: 9px; }
+.voxa .api-key button.flat:hover { color: @jade; background: alpha(@jade, 0.1); }
+.voxa button.more-variants {
+  color: @jade;
+  font-weight: 600;
+  padding: 0 8px;
+  min-height: 34px;
+  border: 0;
+  border-radius: 9px;
+  box-shadow: none;
+  text-shadow: none;
+  -gtk-icon-shadow: none;
+  background: transparent;
+}
+.voxa button.more-variants:hover { background: alpha(@jade, 0.10); }
+.voxa .word-count {
+  font-size: 0.9em;
+  font-weight: 650;
+  color: @jade;
+  background: alpha(@jade, 0.11);
+  border-radius: 12px;
+  min-width: 15px;
+  padding: 2px 6px;
+}
+.voxa .empty-words { padding: 28px 8px; color: @muted; }
+.voxa .word-row { padding: 10px 12px 10px 18px; min-height: 40px; }
+.voxa .word-row button.flat { color: @muted; border-radius: 9px; }
+.voxa .word-row button.flat:hover { color: @jade; background: alpha(@jade, 0.10); }
+.voxa .word-row button.trash:hover { color: @coral; background: alpha(@coral, 0.10); }
 .voxa .result {
   font-size: 1.13em;
   margin: 16px 18px;
 }
+.voxa .result selection { background: alpha(@ink, 0.15); color: @ink; }
+.voxa .result:focus selection { background: #007b65; color: white; }
 .voxa button.primary, .voxa button.stop {
   font-weight: 650;
   min-height: 36px;
@@ -166,7 +229,7 @@ window.voxa {
 .voxa button.stop:hover { background: #d33f4b; }
 .voxa button.primary:active, .voxa button.stop:active { filter: brightness(0.9); }
 .voxa button:disabled { opacity: 0.5; }
-.voxa .model-tabs button {
+.voxa .segments button {
   min-height: 34px;
   font-weight: 600;
   box-shadow: none;
@@ -175,7 +238,11 @@ window.voxa {
   color: @muted;
   text-shadow: none;
 }
-.voxa .model-tabs button:checked, .voxa switch.revision:checked {
+.voxa .language-row button { padding: 0 14px; }
+.voxa .language-row button:first-child { border-radius: 9px 0 0 9px; }
+.voxa .language-row button:last-child { border-radius: 0 9px 9px 0; }
+.voxa .segments button:hover { background: alpha(@jade, 0.1); }
+.voxa .segments button:checked, .voxa switch:checked {
   background: #007b65;
   color: white;
 }

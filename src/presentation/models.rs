@@ -1,33 +1,54 @@
-use gtk::{glib, prelude::*};
-use std::{cell::Cell, rc::Rc};
-use voxa::application::{Download, Model, ModelError, ModelKind, ModelService};
+mod cloud;
+mod compatible;
 
-pub fn add_page(pages: &gtk::Stack, panel: &gtk::Box, service: Rc<ModelService>) {
-    let page = super::SettingsPage::new(pages, panel, "Модели", "view-grid-symbolic");
+use super::{
+    locale::{Locale, Localized},
+    text::{self, Text},
+};
+use gtk::{glib, prelude::*};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+use voxa::application::{
+    CatalogState, CloudProvider, Download, Editor, Model, ModelCatalog, ModelError, ModelKind,
+    ModelService,
+};
+
+pub fn add_page(
+    locale: &Locale,
+    pages: &gtk::Stack,
+    panel: &gtk::Box,
+    service: Rc<ModelService>,
+    location: gtk::Stack,
+) -> gtk::Button {
+    let page = super::SettingsPage::new(pages, panel, locale, text::MODELS, "view-grid-symbolic");
     let Some(settings) = service.settings() else {
-        page.summary.set_text("Ошибка настроек");
+        locale.bind(&page.summary, "label", text::MODEL_SETTINGS_ERROR);
         page.summary.add_css_class("warning");
-        let notice = gtk::Label::builder().wrap(true).xalign(0.)
-            .label("Не удалось прочитать models.json. Исправьте файл и перезапустите Voxa. До этого доступно только ручное копирование, настройки не перезаписываются.").build();
+        let notice = locale.label(text::MODEL_SETTINGS_UNREADABLE);
+        notice.set_wrap(true);
+        notice.set_xalign(0.);
         page.body.append(&notice);
-        return;
+        return page.open;
     };
     let tabs = gtk::Stack::new();
     let switcher = gtk::StackSwitcher::builder().stack(&tabs).build();
-    switcher.add_css_class("model-tabs");
+    switcher.add_css_class("segments");
     page.body.append(&switcher);
     page.body.append(&tabs);
 
     let speech = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    tabs.add_titled(&speech, Some("speech"), "Распознавание");
+    let speech_tab = tabs.add_named(&speech, Some("speech"));
+    locale.bind(&speech_tab, "title", text::RECOGNITION);
     let editors = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    tabs.add_titled(&editors, Some("editors"), "Постобработка");
+    let editors_tab = tabs.add_named(&editors, Some("editors"));
+    locale.bind(&editors_tab, "title", text::POSTPROCESSING);
     let toggle = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-    let title = gtk::Label::builder()
-        .label("Бережная правка в Ollama")
-        .hexpand(true)
-        .xalign(0.)
-        .build();
+    let title = gtk::Label::new(None);
+    title.set_hexpand(true);
+    title.set_xalign(0.);
+    title.set_ellipsize(gtk::pango::EllipsizeMode::End);
     toggle.append(&title);
     let enabled = gtk::Switch::builder()
         .active(settings.enabled_editor().is_some())
@@ -37,62 +58,171 @@ pub fn add_page(pages: &gtk::Stack, panel: &gtk::Box, service: Rc<ModelService>)
     toggle.append(&enabled);
     editors.append(&toggle);
 
-    let whisper = ModelList::new(ModelKind::Whisper, &speech, &page.summary, &service);
-    let ollama = ModelList::new(ModelKind::Editor, &editors, &page.summary, &service);
-    whisper.update_summary();
+    let summary = Summary {
+        service,
+        label: locale.dynamic(page.summary, "label"),
+        title: locale.dynamic(title, "label"),
+        enabled: enabled.clone(),
+        location,
+    };
+    let disabled = locale.label(text::EDITING_DISABLED);
+    disabled.set_wrap(true);
+    disabled.set_xalign(0.);
+    disabled.add_css_class("caption");
+    editors.append(&disabled);
+    let providers = gtk::Stack::new();
+    let choices = gtk::StackSwitcher::builder().stack(&providers).build();
+    choices.add_css_class("segments");
+    editors.append(&choices);
+    editors.append(&providers);
+    let local = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    providers.add_titled(&local, Some("Ollama"), "Ollama");
+    let whisper = ModelList::new(locale, ModelKind::Whisper, &speech, &summary);
+    let ollama = ModelList::new(locale, ModelKind::Editor, &local, &summary);
+    for provider in CloudProvider::ALL {
+        cloud::add_provider(locale, &providers, provider, &summary);
+    }
+    compatible::add_page(locale, &providers, &editors, &summary);
+    providers.set_visible_child_name(provider_tab(settings.editor()));
+    summary.update();
     enabled.connect_active_notify(glib::clone!(
-        #[strong]
+        #[weak]
         ollama,
         move |switch| {
             if switch.is_active() == ollama.enabled() {
                 return;
             }
-            if let Err(error) = service.set_postprocessing(switch.is_active()) {
+            if ollama
+                .summary
+                .service
+                .set_postprocessing(switch.is_active())
+                .is_err()
+            {
                 switch.set_active(ollama.enabled());
-                ollama.error(error);
+                ollama.summary.title.set(text::MODEL_SAVE_FAILED);
                 return;
             }
-            ollama.update_summary();
+            ollama.summary.update();
             if !switch.is_active() && ollama.cancel.get_visible() {
                 ollama.cancel.emit_clicked();
             }
-            ollama.refresh();
         }
     ));
-    tabs.connect_visible_child_notify(glib::clone!(
-        #[strong]
-        ollama,
-        move |tabs| {
-            if tabs.visible_child_name().as_deref() == Some("editors") {
-                ollama.refresh();
+    enabled
+        .bind_property("active", &disabled, "visible")
+        .sync_create()
+        .invert_boolean()
+        .build();
+    enabled
+        .bind_property("active", &choices, "visible")
+        .sync_create()
+        .build();
+    enabled
+        .bind_property("active", &providers, "visible")
+        .sync_create()
+        .build();
+    speech.connect_map(move |_| whisper.refresh());
+    local.connect_map(move |_| ollama.refresh());
+    page.open
+}
+
+#[derive(Clone)]
+struct Summary {
+    service: Rc<ModelService>,
+    label: Localized<gtk::Label>,
+    title: Localized<gtk::Label>,
+    enabled: gtk::Switch,
+    location: gtk::Stack,
+}
+
+impl Summary {
+    fn update(&self) {
+        let Some(settings) = self.service.settings() else {
+            return;
+        };
+        let whisper = if self.service.whisper_override.is_some() {
+            Text::plain("VOXA_MODEL".to_owned())
+        } else if self.service.whisper_path().is_some() {
+            Text::plain(display_name(settings.selected(ModelKind::Whisper)))
+        } else {
+            text::CHOOSE_WHISPER
+        };
+        let provider = provider_tab(settings.editor());
+        let (source, name) = match settings.editor() {
+            Editor::Cloud { model, .. } => (provider, model.clone()),
+            Editor::Ollama(tag) => (provider, display_name(tag)),
+            Editor::Compatible(server) => {
+                (server.base_url.as_str(), server.model.as_str().to_owned())
             }
+        };
+        self.title
+            .set(text::GENTLE_EDIT.map(|label| format!("{label} · {source} · {name}")));
+        let enabled = settings.enabled_editor().is_some();
+        self.enabled.set_active(enabled);
+        self.location
+            .set_visible_child_name(if enabled { provider } else { "Ollama" });
+        if let Some(badge) = self.location.child_by_name("compatible") {
+            badge.set_tooltip_text(settings.server().map(|s| s.base_url.as_str()));
         }
-    ));
-    page.open.connect_clicked(move |_| {
-        whisper.refresh();
-        if tabs.visible_child_name().as_deref() == Some("editors") {
-            ollama.refresh();
+        let editor = if enabled {
+            Text::plain(name)
+        } else {
+            text::NO_EDITING
+        };
+        self.label.set(text::model_summary(whisper, editor));
+    }
+}
+
+struct RemoveButton {
+    menu: gtk::MenuButton,
+    confirm: gtk::Button,
+}
+
+impl RemoveButton {
+    fn new(locale: &Locale, label: Text) -> Self {
+        let button = gtk::MenuButton::builder()
+            .icon_name("user-trash-symbolic")
+            .build();
+        button.add_css_class("flat");
+        locale.bind(&button, "tooltip-text", label.clone());
+        let confirm = locale.button(label);
+        confirm.add_css_class("destructive-action");
+        let popover = gtk::Popover::builder().child(&confirm).build();
+        confirm.connect_clicked(glib::clone!(
+            #[weak]
+            popover,
+            move |_| popover.popdown()
+        ));
+        button.set_popover(Some(&popover));
+        Self {
+            menu: button,
+            confirm,
         }
-    });
+    }
+}
+
+fn provider_tab(editor: &Editor) -> &'static str {
+    match editor {
+        Editor::Ollama(_) => "Ollama",
+        Editor::Cloud { provider, .. } => provider.name(),
+        Editor::Compatible(_) => "compatible",
+    }
 }
 
 struct ModelList {
+    locale: Locale,
     kind: ModelKind,
-    service: Rc<ModelService>,
-    summary: gtk::Label,
+    summary: Summary,
+    catalog: RefCell<Option<ModelCatalog>>,
+    search: gtk::SearchEntry,
     rows: gtk::Box,
-    notice: gtk::Label,
+    notice: Localized<gtk::Label>,
     busy: Cell<bool>,
     cancel: gtk::Button,
 }
 
 impl ModelList {
-    fn new(
-        kind: ModelKind,
-        panel: &gtk::Box,
-        summary: &gtk::Label,
-        service: &Rc<ModelService>,
-    ) -> Rc<Self> {
+    fn new(locale: &Locale, kind: ModelKind, panel: &gtk::Box, summary: &Summary) -> Rc<Self> {
         let notice = gtk::Label::builder()
             .wrap(true)
             .wrap_mode(gtk::pango::WrapMode::WordChar)
@@ -102,64 +232,53 @@ impl ModelList {
         let status = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         notice.set_hexpand(true);
         status.append(&notice);
-        let cancel = gtk::Button::with_label("Отменить");
+        let cancel = locale.button(text::CANCEL_DOWNLOAD);
         cancel.set_visible(false);
         status.append(&cancel);
         panel.append(&status);
+        let search = gtk::SearchEntry::builder().visible(false).build();
+        locale.bind(&search, "placeholder-text", text::SEARCH);
+        panel.append(&search);
         let rows = gtk::Box::new(gtk::Orientation::Vertical, 0);
         rows.set_valign(gtk::Align::Start);
         rows.add_css_class("surface");
-        let scroll = gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .min_content_height(180)
-            .vexpand(true)
-            .child(&rows)
-            .build();
-        panel.append(&scroll);
-        Rc::new(Self {
+        panel.append(&super::settings_list(&rows));
+        let notice = locale.dynamic(notice, "label");
+        let list = Rc::new(Self {
+            locale: locale.clone(),
             kind,
-            service: service.clone(),
             summary: summary.clone(),
+            catalog: RefCell::default(),
+            search: search.clone(),
             rows,
             notice,
             busy: Cell::new(false),
             cancel,
-        })
-    }
-
-    fn update_summary(&self) {
-        let Some(settings) = self.service.settings() else {
-            return;
-        };
-        let whisper = if self.service.whisper_override.is_some() {
-            "VOXA_MODEL".to_owned()
-        } else if self.service.whisper_path().is_some() {
-            display_name(settings.selected(ModelKind::Whisper))
-        } else {
-            "Выберите Whisper".into()
-        };
-        let editor = settings
-            .enabled_editor()
-            .map(display_name)
-            .unwrap_or_else(|| "Без правки".into());
-        self.summary.set_text(&format!("{whisper}  ·  {editor}"));
+        });
+        search.connect_search_changed(glib::clone!(
+            #[weak]
+            list,
+            move |_| list.render()
+        ));
+        list
     }
 
     fn error(&self, error: ModelError) {
-        self.notice.add_css_class("warning");
-        self.notice.set_text(match error {
-            ModelError::Settings => "Не удалось сохранить настройки моделей.",
-            ModelError::NotInstalled => "Модель не установлена. Сначала скачайте её.",
-            ModelError::Ollama => "Ollama недоступна. Запустите её и откройте вкладку снова. Для диктовки без Ollama выключите правку.",
-            ModelError::Storage => "Не удалось записать модель. Проверьте место на диске и файлы в папке Voxa.",
-            ModelError::Download => "Не удалось скачать модель. Проверьте соединение и повторите загрузку.",
-            ModelError::Checksum => "Файл не прошёл проверку. Скачайте модель ещё раз.",
+        self.notice.widget.add_css_class("warning");
+        self.notice.set(match error {
+            ModelError::Settings => text::MODEL_SAVE_FAILED,
+            ModelError::NotInstalled => text::NOT_INSTALLED,
+            ModelError::Incompatible => text::INCOMPATIBLE,
+            ModelError::Storage => text::STORAGE_ERROR,
+            ModelError::Download => text::DOWNLOAD_ERROR,
+            ModelError::Checksum => text::CHECKSUM_ERROR,
         });
     }
 
     fn enabled(&self) -> bool {
         self.kind == ModelKind::Whisper
             || self
+                .summary
                 .service
                 .settings()
                 .is_some_and(|s| s.enabled_editor().is_some())
@@ -167,104 +286,139 @@ impl ModelList {
 
     fn refresh(self: &Rc<Self>) {
         if !self.enabled() {
-            self.rows.set_visible(false);
-            self.notice.remove_css_class("warning");
-            self.notice.set_text("Voxa применит личный словарь и вставит текст, если исходное поле подтверждено. Ollama не потребуется.");
             return;
         }
         if self.busy.get() {
             return;
         }
-        while let Some(row) = self.rows.first_child() {
-            self.rows.remove(&row);
-        }
-        self.rows.set_visible(false);
-        self.notice.remove_css_class("warning");
+        self.rows.set_sensitive(false);
+        self.notice.widget.remove_css_class("warning");
         if self.kind == ModelKind::Whisper
-            && let Some(path) = &self.service.whisper_override
+            && let Some(path) = &self.summary.service.whisper_override
         {
-            self.notice.set_text(&format!("Whisper использует файл {path}. Для выбора модели здесь запустите Voxa без VOXA_MODEL."));
+            self.notice.set(text::whisper_override(path));
             return;
         }
         self.busy.set(true);
-        self.notice.set_text("Проверяем установленные модели…");
+        self.notice.set(text::CHECK_MODELS);
+        let updates = self.summary.service.list(self.kind);
         let list = self.clone();
         glib::spawn_future_local(async move {
-            let result = list.service.list(list.kind).await;
+            while let Ok(mut catalog) = updates.recv().await {
+                if list.enabled() {
+                    let updating = matches!(catalog.state, CatalogState::Updating);
+                    if catalog.models.is_empty() && updating {
+                        continue;
+                    }
+                    if matches!(catalog.state, CatalogState::OllamaUnavailable)
+                        && catalog.models.is_empty()
+                        && let Some(previous) = list.catalog.take()
+                    {
+                        catalog.models = previous.models;
+                    }
+                    list.busy.set(updating);
+                    list.catalog.replace(Some(catalog));
+                    list.show();
+                }
+            }
             list.busy.set(false);
-            if !list.enabled() {
-                return;
-            }
-            match result {
-                Ok(models) => list.show(models),
-                Err(error) => list.error(error),
-            }
         });
     }
 
-    fn show(self: &Rc<Self>, models: Vec<Model>) {
-        let Some(settings) = self.service.settings() else {
+    fn show(self: &Rc<Self>) {
+        let mut current = self.catalog.borrow_mut();
+        let Some(catalog) = current.as_mut() else {
             return;
         };
-        let selected = settings.selected(self.kind);
-        let available = models.iter().any(|m| m.installed() && m.name() == selected);
-        self.notice.set_text(match (self.kind, available) {
-            (ModelKind::Whisper, true) => "Многоязычные модели Whisper. Выбор действует со следующей диктовки.",
-            (ModelKind::Whisper, false) => "Скачайте модель Whisper или выберите установленную.",
-            (ModelKind::Editor, true) => "Правка пунктуации, запинок и оговорок на этом устройстве.",
-            (ModelKind::Editor, false) => "Выберите или скачайте модель. Пока правка недоступна, текст можно скопировать вручную.",
-        });
-        self.rows.set_visible(!models.is_empty());
-        for model in models {
-            if self.rows.first_child().is_some() {
-                self.rows
-                    .append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-            }
-            self.add_row(model, selected);
+        let Some(settings) = self.summary.service.settings() else {
+            return;
+        };
+        let selected = settings.local_selection(self.kind);
+        catalog.sort_for_selection(selected);
+        let available = catalog
+            .models
+            .first()
+            .is_some_and(|m| m.is_selected(selected));
+        let message = match catalog.state {
+            CatalogState::OllamaUnavailable => text::OLLAMA_ERROR,
+            CatalogState::Updating => text::UPDATING,
+            CatalogState::Cached => text::CACHED,
+            CatalogState::InstalledOnly if catalog.models.is_empty() => text::CATALOG_EMPTY,
+            CatalogState::InstalledOnly => text::INSTALLED_ONLY,
+            CatalogState::Ready => match (self.kind, available) {
+                (ModelKind::Whisper, true) => text::WHISPER_READY,
+                (ModelKind::Whisper, false) => text::WHISPER_MISSING,
+                (ModelKind::Editor, true) => text::EDITOR_READY,
+                (ModelKind::Editor, false) if selected.is_none() => text::CHOOSE_LOCAL,
+                (ModelKind::Editor, false) => text::EDITOR_MISSING,
+            },
+        };
+        self.notice.set(message);
+        let unavailable = matches!(catalog.state, CatalogState::OllamaUnavailable);
+        self.rows.set_sensitive(!unavailable);
+        if unavailable {
+            self.notice.widget.add_css_class("warning");
+        } else {
+            self.notice.widget.remove_css_class("warning");
+        }
+        self.render_rows(&catalog.models, selected);
+    }
+
+    fn render(self: &Rc<Self>) {
+        if let Some(catalog) = self.catalog.borrow().as_ref()
+            && let Some(settings) = self.summary.service.settings()
+        {
+            self.render_rows(&catalog.models, settings.local_selection(self.kind));
         }
     }
 
-    fn add_row(self: &Rc<Self>, model: Model, selected: &str) {
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        row.add_css_class("model-row");
-        let name = display_name(model.name());
-        let label = gtk::Label::builder()
-            .label(&name)
-            .hexpand(true)
-            .xalign(0.)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .build();
-        label.set_tooltip_text(Some(model.name()));
-        row.append(&label);
-        let size = gtk::Label::new(Some(&glib::format_size(model.bytes)));
+    fn render_rows(self: &Rc<Self>, models: &[Model], selected: Option<&str>) {
+        let visible = !models.is_empty() && self.enabled();
+        self.search.set_visible(visible);
+        self.rows.set_visible(visible);
+        let query = self.search.text().trim().to_lowercase();
+        let matches = models.iter().filter(|model| {
+            query.is_empty()
+                || model.name().to_lowercase().contains(&query)
+                || display_name(model.name()).to_lowercase().contains(&query)
+        });
+        render_models(&self.locale, &self.rows, matches, |model| {
+            self.add_row(model.clone(), selected);
+        });
+    }
+
+    fn add_row(self: &Rc<Self>, model: Model, selected: Option<&str>) {
+        let approximate = self.kind == ModelKind::Editor && !model.installed();
+        let size = self.locale.label(text::file_size(model.bytes, approximate));
         size.add_css_class("caption");
-        row.append(&size);
-        let action = gtk::Button::new();
-        action.set_valign(gtk::Align::Center);
-        if model.installed() && model.name() == selected {
-            action.set_label("✓ Выбрана");
-            action.add_css_class("selected-model");
-            action.set_sensitive(false);
+        let command = if model.installed() {
+            text::SELECT
         } else {
-            let command = if model.installed() {
-                "Выбрать"
-            } else {
-                "Скачать"
-            };
-            action.set_label(command);
-            action.add_css_class("new-recording");
-            label.set_mnemonic_widget(Some(&action));
-            action.set_tooltip_text(Some(&format!("{command} {name}")));
+            text::DOWNLOAD
+        };
+        let action = model_row(
+            &self.locale,
+            &self.rows,
+            model.name(),
+            &display_name(model.name()),
+            Some(&size),
+            model.is_selected(selected),
+            command,
+        );
+        if let Some(action) = action {
+            action.set_sensitive(
+                self.rows.get_sensitive() && (model.installed() || !self.busy.get()),
+            );
             action.connect_clicked(glib::clone!(
                 #[weak(rename_to = list)]
                 self,
                 move |_| {
                     if model.installed() {
-                        if let Err(error) = list.service.select(&model) {
+                        if let Err(error) = list.summary.service.select(&model) {
                             list.error(error);
                         } else {
-                            list.update_summary();
-                            list.refresh();
+                            list.summary.update();
+                            list.show();
                         }
                     } else {
                         list.download(model.name());
@@ -272,18 +426,17 @@ impl ModelList {
                 }
             ));
         }
-        row.append(&action);
-        self.rows.append(&row);
     }
 
     fn download(self: &Rc<Self>, id: &str) {
         self.busy.set(true);
         self.rows.set_sensitive(false);
+        self.search.set_sensitive(false);
         self.cancel.set_visible(true);
-        self.notice.remove_css_class("warning");
+        self.notice.widget.remove_css_class("warning");
         let name = display_name(id);
-        self.notice.set_text(&format!("Скачиваем {name}…"));
-        let updates = self.service.download(self.kind, id.into());
+        self.notice.set(text::downloading(&name));
+        let updates = self.summary.service.download(self.kind, id.into());
         let cancel = updates.clone();
         let handler = self.cancel.connect_clicked(move |_| {
             cancel.close();
@@ -292,9 +445,9 @@ impl ModelList {
         glib::spawn_future_local(async move {
             let result = loop {
                 match updates.recv().await {
-                    Ok(Download::Progress(percent)) => list
-                        .notice
-                        .set_text(&format!("Скачиваем {name}… {percent} %")),
+                    Ok(Download::Progress(percent)) => {
+                        list.notice.set(text::progress(&name, percent))
+                    }
                     Ok(Download::Finished(result)) => break result,
                     Err(_) => break Ok(()),
                 }
@@ -302,16 +455,82 @@ impl ModelList {
             list.cancel.disconnect(handler);
             list.cancel.set_visible(false);
             list.rows.set_sensitive(true);
+            list.search.set_sensitive(true);
             list.busy.set(false);
             match result {
                 Ok(()) => {
-                    list.update_summary();
+                    list.summary.update();
                     list.refresh();
                 }
                 Err(error) => list.error(error),
             }
         });
     }
+}
+
+fn render_models<T>(
+    locale: &Locale,
+    rows: &gtk::Box,
+    models: impl IntoIterator<Item = T>,
+    add_row: impl Fn(T),
+) {
+    while let Some(row) = rows.first_child() {
+        rows.remove(&row);
+    }
+    for model in models {
+        if rows.first_child().is_some() {
+            rows.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        }
+        add_row(model);
+    }
+    if rows.first_child().is_none() {
+        let empty = locale.label(text::NO_MODELS);
+        empty.add_css_class("model-row");
+        rows.append(&empty);
+    }
+}
+
+fn model_row(
+    locale: &Locale,
+    rows: &gtk::Box,
+    id: &str,
+    name: &str,
+    size: Option<&gtk::Label>,
+    selected: bool,
+    command: Text,
+) -> Option<gtk::Button> {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    row.add_css_class("model-row");
+    let label = gtk::Label::builder()
+        .label(name)
+        .hexpand(true)
+        .xalign(0.)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .build();
+    label.set_tooltip_text(Some(id));
+    row.append(&label);
+    if let Some(size) = size {
+        row.append(size);
+    }
+    let action = gtk::Button::new();
+    action.set_valign(gtk::Align::Center);
+    if selected {
+        locale.bind(&action, "label", text::SELECTED);
+        action.add_css_class("selected-model");
+        action.set_sensitive(false);
+    } else {
+        locale.bind(&action, "label", command.clone());
+        action.add_css_class("new-recording");
+        label.set_mnemonic_widget(Some(&action));
+        locale.bind(
+            &action,
+            "tooltip-text",
+            command.map(|verb| format!("{verb} {name}")),
+        );
+    }
+    row.append(&action);
+    rows.append(&row);
+    (!selected).then_some(action)
 }
 
 fn display_name(id: &str) -> String {
@@ -321,14 +540,17 @@ fn display_name(id: &str) -> String {
             None => format!("Qwen 3.5 {}", size.to_uppercase()),
         };
     }
-    match id {
-        "tiny" => "Tiny",
-        "base" => "Base",
-        "small" => "Small",
-        "medium" => "Medium",
-        "large-v3" => "Large v3",
-        "large-v3-turbo" => "Large v3 Turbo",
-        _ => id,
+    if id.contains(':') {
+        return id.to_owned();
     }
-    .into()
+    let (base, quantization) = id.split_once("-q").unwrap_or((id, ""));
+    let mut name = base.replace("-turbo", " Turbo").replace('-', " ");
+    if let Some(first) = name.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    if !quantization.is_empty() {
+        name.push_str(" · Q");
+        name.push_str(quantization);
+    }
+    name
 }

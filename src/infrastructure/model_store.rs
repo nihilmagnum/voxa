@@ -1,7 +1,11 @@
-use super::{ollama, whisper_models};
-use crate::application::{Download, Model, ModelError, ModelKind, ModelSettings, ModelStore};
+use super::{cloud, ollama, whisper_models};
+use crate::application::{
+    CloudError, CloudProvider, Download, Model, ModelCatalog, ModelError, ModelKind, ModelSettings,
+    ModelStore,
+};
 use async_channel::Sender;
-use gtk::glib;
+use futures_lite::future::BoxedLocal;
+use gtk::{gio, glib};
 use std::{fs, io, path::PathBuf};
 
 pub struct LocalModels;
@@ -16,7 +20,7 @@ impl ModelStore for LocalModels {
             Ok(data) => {
                 let settings: ModelSettings =
                     serde_json::from_slice(&data).map_err(|_| ModelError::Settings)?;
-                if !whisper_models::known(settings.selected(ModelKind::Whisper))
+                if !whisper_models::valid_id(settings.selected(ModelKind::Whisper))
                     || settings.selected(ModelKind::Editor).trim().is_empty()
                 {
                     return Err(ModelError::Settings);
@@ -39,11 +43,23 @@ impl ModelStore for LocalModels {
         glib::file_set_contents(path, &data).map_err(|_| ModelError::Settings)
     }
 
-    fn list(&self, kind: ModelKind) -> Result<Vec<Model>, ModelError> {
+    fn list(&self, kind: ModelKind, preview: &dyn Fn(Vec<Model>)) -> ModelCatalog {
         match kind {
-            ModelKind::Whisper => Ok(whisper_models::list()),
-            ModelKind::Editor => ollama::list(),
+            ModelKind::Whisper => whisper_models::list(preview),
+            ModelKind::Editor => ollama::list(preview),
         }
+    }
+
+    fn cloud_models(
+        &self,
+        provider: CloudProvider,
+        key: Option<String>,
+    ) -> BoxedLocal<Result<Option<Vec<String>>, CloudError>> {
+        Box::pin(async move {
+            gio::spawn_blocking(move || cloud::models(provider, key))
+                .await
+                .unwrap_or(Err(CloudError::Unavailable))
+        })
     }
 
     fn download(

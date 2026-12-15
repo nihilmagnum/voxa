@@ -1,4 +1,5 @@
 use voxa::application::{DEFAULT_EDITOR, Postprocessing, parse_dictionary, process_recording};
+use voxa::domain::EditFailure;
 
 fn check_edits(corpus: &str) {
     let dictionary = parse_dictionary("NoSQL\nRabbitMQ = Rabbit MQ | рэббит эм кью\nМВт");
@@ -14,12 +15,12 @@ fn check_edits(corpus: &str) {
                 &dictionary,
                 |_| Ok(raw.into()),
                 &Postprocessing::Enabled(DEFAULT_EDITOR.into()),
-                |_, _| Some(candidate.into()),
+                |_, _| Ok(candidate.into()),
             )
             .unwrap()
         };
         let result = check(preferred);
-        if !result.may_insert() || result.text() != preferred {
+        if result.edit_failure().is_some() || !result.may_insert() || result.text() != preferred {
             errors.push(format!(
                 "Expected {preferred:?}, got {:?} for {raw:?}",
                 result.text()
@@ -27,7 +28,10 @@ fn check_edits(corpus: &str) {
         }
         if let Some(unsafe_edit) = rejected {
             let result = check(unsafe_edit);
-            if result.may_insert() || result.text() != raw {
+            if result.edit_failure() != Some(EditFailure::Rejected)
+                || !result.may_insert()
+                || result.text() != dictionary.apply(raw)
+            {
                 errors.push(format!("Unsafe edit {raw:?} -> {:?}", result.text()));
             }
         }

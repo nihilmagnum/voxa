@@ -28,6 +28,7 @@ enum State<Recording, Field> {
         control: RecordingControl,
         capture: Capture<Recording, Field>,
     },
+    Finishing(Capture<Recording, Field>),
     Processing(Option<Field>),
 }
 
@@ -50,11 +51,11 @@ pub struct Delivery<'a, Field> {
     pub target: Option<Field>,
 }
 
-pub enum Action<Recording> {
+pub enum Action {
     Connecting,
     Recording { interrupted: bool },
     Cancelled,
-    Finish(Recording),
+    Finish,
     Ignore,
 }
 
@@ -63,7 +64,7 @@ impl<R, F> Dictation<R, F> {
         &mut self,
         shortcut: Shortcut,
         start: impl FnOnce() -> Result<Capture<R, F>, E>,
-    ) -> Result<Action<R>, E> {
+    ) -> Result<Action, E> {
         if shortcut == Shortcut::Toggle && !matches!(self.state, State::Idle) {
             return Ok(self.stop(RecordingControl::Shortcut(shortcut)));
         }
@@ -73,7 +74,7 @@ impl<R, F> Dictation<R, F> {
     pub fn start_manually<E>(
         &mut self,
         record: impl FnOnce() -> Result<R, E>,
-    ) -> Result<Action<R>, E> {
+    ) -> Result<Action, E> {
         self.start(RecordingControl::Manual, || {
             record().map(|recording| Capture {
                 recording,
@@ -86,7 +87,7 @@ impl<R, F> Dictation<R, F> {
         &mut self,
         control: RecordingControl,
         capture: impl FnOnce() -> Result<Capture<R, F>, E>,
-    ) -> Result<Action<R>, E> {
+    ) -> Result<Action, E> {
         if !matches!(self.state, State::Idle) {
             return Ok(Action::Ignore);
         }
@@ -109,7 +110,7 @@ impl<R, F> Dictation<R, F> {
         }
     }
 
-    pub fn confirm_input(&mut self) -> Action<R> {
+    pub fn confirm_input(&mut self) -> Action {
         let State::Capturing {
             confirmed, control, ..
         } = &mut self.state
@@ -126,29 +127,28 @@ impl<R, F> Dictation<R, F> {
         }
     }
 
-    pub fn release(&mut self, shortcut: Shortcut) -> Action<R> {
+    pub fn release(&mut self, shortcut: Shortcut) -> Action {
         match shortcut {
             Shortcut::Hold => self.stop(RecordingControl::Shortcut(shortcut)),
             Shortcut::Toggle => Action::Ignore,
         }
     }
 
-    fn stop(&mut self, trigger: RecordingControl) -> Action<R> {
+    fn stop(&mut self, trigger: RecordingControl) -> Action {
         match mem::take(&mut self.state) {
             State::Capturing {
                 confirmed,
                 control,
-                capture,
+                mut capture,
             } if control == trigger || trigger == RecordingControl::Manual => {
                 if !confirmed {
                     return Action::Cancelled;
                 }
-                self.state = State::Processing(
-                    capture
-                        .target
-                        .filter(|_| trigger != RecordingControl::Manual),
-                );
-                Action::Finish(capture.recording)
+                if trigger == RecordingControl::Manual {
+                    capture.target = None;
+                }
+                self.state = State::Finishing(capture);
+                Action::Finish
             }
             unchanged => {
                 self.state = unchanged;
@@ -167,8 +167,39 @@ impl<R, F> Dictation<R, F> {
         false
     }
 
-    pub fn finish_manually(&mut self) -> Action<R> {
+    pub fn finish_manually(&mut self) -> Action {
         self.stop(RecordingControl::Manual)
+    }
+
+    pub fn confirm_recording(&mut self) -> Action {
+        match self.state {
+            State::Capturing {
+                control: RecordingControl::Shortcut(shortcut),
+                ..
+            } => self.stop(RecordingControl::Shortcut(shortcut)),
+            _ => self.finish_manually(),
+        }
+    }
+
+    pub fn cancel(&mut self) -> Action {
+        if !matches!(self.state, State::Capturing { .. } | State::Finishing(_)) {
+            return Action::Ignore;
+        }
+        self.state = State::Idle;
+        Action::Cancelled
+    }
+
+    pub fn begin_processing(&mut self) -> Option<R> {
+        match mem::take(&mut self.state) {
+            State::Finishing(capture) => {
+                self.state = State::Processing(capture.target);
+                Some(capture.recording)
+            }
+            unchanged => {
+                self.state = unchanged;
+                None
+            }
+        }
     }
 
     pub fn complete(&mut self, result: ResultText) -> Option<Delivery<'_, F>> {

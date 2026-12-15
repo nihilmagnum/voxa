@@ -2,7 +2,7 @@ use voxa::{
     application::{
         DEFAULT_EDITOR, Failure, Postprocessing, Transcription, parse_dictionary, process_recording,
     },
-    domain::{Action, Capture, Dictation, Dictionary, ResultText, Shortcut},
+    domain::{Action, Capture, Dictation, Dictionary, EditFailure, ResultText, Shortcut},
     infrastructure::{self, Audio, Whisper, revise},
 };
 
@@ -18,7 +18,7 @@ fn edit(text: &str, words: &str, revise: impl FnOnce(&str) -> Option<String>) ->
         &parse_dictionary(words),
         |_| Ok(text.into()),
         &Postprocessing::Enabled(DEFAULT_EDITOR.into()),
-        |_, raw| revise(raw),
+        |_, raw| revise(raw).ok_or(EditFailure::Local),
     )
     .unwrap()
 }
@@ -31,10 +31,8 @@ fn the_previous_result_survives_a_failed_start() {
         Ok(Action::Connecting)
     ));
     session.confirm_input();
-    assert!(matches!(
-        session.release(Shortcut::Hold),
-        Action::Finish(())
-    ));
+    assert!(matches!(session.release(Shortcut::Hold), Action::Finish));
+    session.begin_processing().unwrap();
     let output = edit("Привет", "", |_| Some("Привет!".into()));
     assert_eq!(session.complete(output).unwrap().target, Some(42));
     assert!(
@@ -64,13 +62,15 @@ fn toggle_keeps_recording_after_key_up_and_finishes_once() {
     assert!(matches!(session.release(Shortcut::Hold), Action::Ignore));
     assert!(matches!(
         session.press(Shortcut::Toggle, start),
-        Ok(Action::Finish(()))
+        Ok(Action::Finish)
     ));
     assert!(matches!(session.release(Shortcut::Toggle), Action::Ignore));
     assert!(matches!(
         session.press(Shortcut::Hold, start),
         Ok(Action::Ignore)
     ));
+    assert!(session.begin_processing().is_some());
+    assert!(session.begin_processing().is_none());
 }
 
 #[test]
@@ -89,10 +89,34 @@ fn manual_dictation_ignores_shortcuts_and_keeps_the_result_for_copying() {
         session.press(Shortcut::Toggle, start),
         Ok(Action::Ignore)
     ));
-    assert!(matches!(session.finish_manually(), Action::Finish(())));
+    assert!(matches!(session.finish_manually(), Action::Finish));
+    session.begin_processing().unwrap();
     let output = edit("Диктовка", "", |raw| Some(raw.into()));
     assert_eq!(session.complete(output).unwrap().target, None);
     assert_eq!(session.result().unwrap().text(), "Диктовка");
+}
+
+#[test]
+fn cancelling_drops_the_recording_and_confirming_preserves_the_original_target() {
+    let mut session = Dictation::default();
+    session.press(Shortcut::Hold, start).unwrap();
+    session.confirm_input();
+    assert!(matches!(session.cancel(), Action::Cancelled));
+    assert!(matches!(session.release(Shortcut::Hold), Action::Ignore));
+    assert!(matches!(session.confirm_recording(), Action::Ignore));
+    assert!(session.result().is_none());
+    session.press(Shortcut::Toggle, start).unwrap();
+    session.confirm_input();
+    session.confirm_recording();
+    assert!(matches!(session.cancel(), Action::Cancelled));
+    assert!(session.begin_processing().is_none());
+    session.press(Shortcut::Toggle, start).unwrap();
+    session.confirm_input();
+    assert!(matches!(session.confirm_recording(), Action::Finish));
+    session.begin_processing().unwrap();
+    assert!(matches!(session.cancel(), Action::Ignore));
+    let output = edit("Диктовка", "", |raw| Some(raw.into()));
+    assert_eq!(session.complete(output).unwrap().target, Some(42));
 }
 
 #[test]
@@ -102,8 +126,9 @@ fn the_stop_button_works_during_connection_and_after_the_first_sample() {
     assert!(matches!(session.finish_manually(), Action::Cancelled));
     session.press(Shortcut::Hold, start).unwrap();
     session.confirm_input();
-    assert!(matches!(session.finish_manually(), Action::Finish(())));
+    assert!(matches!(session.finish_manually(), Action::Finish));
     assert!(matches!(session.release(Shortcut::Hold), Action::Ignore));
+    session.begin_processing().unwrap();
     let output = edit("Диктовка", "", |raw| Some(raw.into()));
     assert_eq!(session.complete(output).unwrap().target, None);
 }
@@ -115,8 +140,9 @@ fn losing_the_shortcut_requires_a_manual_stop_and_copy() {
     session.confirm_input();
     assert!(session.shortcuts_lost());
     assert!(matches!(session.release(Shortcut::Hold), Action::Ignore));
-    assert!(matches!(session.finish_manually(), Action::Finish(())));
+    assert!(matches!(session.finish_manually(), Action::Finish));
     assert!(matches!(session.finish_manually(), Action::Ignore));
+    session.begin_processing().unwrap();
     let output = edit("Сохрани этот текст", "", |raw| {
         Some(raw.into())
     });
@@ -131,6 +157,7 @@ fn disabling_revision_keeps_dictionary_spelling_and_the_original_target() {
     session.press(Shortcut::Hold, start).unwrap();
     session.confirm_input();
     session.release(Shortcut::Hold);
+    session.begin_processing().unwrap();
     let result = process_recording(
         &parse_dictionary("RabbitMQ = рэббит эм кью"),
         |_| Ok("Ну, проверь рэббит эм кью".into()),
@@ -143,17 +170,35 @@ fn disabling_revision_keeps_dictionary_spelling_and_the_original_target() {
 }
 
 #[test]
-fn failed_edit_keeps_the_unmodified_transcript_for_manual_copy() {
-    let raw = "На вторник, ой, на среду.";
+fn failed_edit_keeps_the_original_field_and_dictionary_spelling() {
     let mut session = Dictation::default();
     session.press(Shortcut::Hold, start).unwrap();
     session.confirm_input();
     session.release(Shortcut::Hold);
-    assert_eq!(
-        session.complete(edit(raw, "", |_| None)).unwrap().target,
+    session.begin_processing().unwrap();
+    let result = edit("Открой кодекс", "Codex = кодекс", |_| {
         None
-    );
-    assert_eq!(session.result().unwrap().text(), raw);
+    });
+    let delivery = session.complete(result).unwrap();
+    assert_eq!(delivery.target, Some(42));
+    assert_eq!(delivery.result.text(), "Открой Codex");
+}
+
+#[test]
+fn rejected_word_replacement_delivers_the_transcript_to_the_original_field() {
+    let mut session = Dictation::default();
+    session.press(Shortcut::Toggle, start).unwrap();
+    session.confirm_input();
+    session.release(Shortcut::Toggle);
+    session.press(Shortcut::Toggle, start).unwrap();
+    session.begin_processing().unwrap();
+    let raw = "Вставь текст в кодекс.";
+    let result = edit(raw, "Codex = кодекс", |_| {
+        Some("Вставь текст в код.".into())
+    });
+    let delivery = session.complete(result).unwrap();
+    assert_eq!(delivery.result.text(), "Вставь текст в Codex.");
+    assert_eq!(delivery.target, Some(42));
 }
 
 #[test]
@@ -176,7 +221,8 @@ fn the_addressee_and_latest_correction_must_survive_an_edit() {
         expected,
     ] {
         let result = edit(raw, "", |_| Some(candidate.into()));
-        assert_eq!(result.may_insert(), candidate == expected);
+        assert!(result.may_insert());
+        assert_eq!(result.edit_failure().is_none(), candidate == expected);
         assert_eq!(
             result.text(),
             if candidate == expected { expected } else { raw }
@@ -190,7 +236,7 @@ fn spoken_request_is_text_and_the_latest_correction_wins() {
     let result = edit(
         "Напиши Диме, что в пятницу, ой, в четверг будет релиз.",
         "",
-        |raw| revise(DEFAULT_EDITOR, raw),
+        |raw| revise(&DEFAULT_EDITOR.into(), raw).ok(),
     );
     assert_eq!(result.text(), "Напиши Диме, что в четверг будет релиз.");
 }
@@ -217,19 +263,26 @@ fn local_voice_to_text() {
 }
 
 #[test]
-fn a_recovered_ending_still_needs_review_after_a_valid_edit() {
-    let result = process_recording(
-        &Dictionary::default(),
-        |_| {
-            Ok(Transcription {
-                text: "Проверь очередь RabbitMQ".into(),
-                ending_checked_separately: true,
-            })
-        },
-        &Postprocessing::Enabled(DEFAULT_EDITOR.into()),
-        |_, raw| Some(format!("{raw}.")),
-    )
-    .unwrap();
-    assert_eq!(result.text(), "Проверь очередь RabbitMQ.");
-    assert!(!result.may_insert());
+fn a_recovered_ending_always_needs_review() {
+    for edit in [
+        Ok("Проверь очередь RabbitMQ.".into()),
+        Err(EditFailure::Cloud),
+    ] {
+        let failure = edit.as_ref().err().copied();
+        let result = process_recording(
+            &Dictionary::default(),
+            |_| {
+                Ok(Transcription {
+                    text: "Проверь очередь RabbitMQ".into(),
+                    ending_checked_separately: true,
+                })
+            },
+            &Postprocessing::Enabled(DEFAULT_EDITOR.into()),
+            |_, _| edit,
+        )
+        .unwrap();
+        assert_eq!(result.edit_failure(), failure);
+        assert!(result.needs_ending_review());
+        assert!(!result.may_insert());
+    }
 }

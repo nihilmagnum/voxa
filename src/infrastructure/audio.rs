@@ -8,8 +8,8 @@ impl Audio {
         Self(bytes)
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+    pub(crate) fn sample_count(&self) -> usize {
+        self.0.len() / size_of::<f32>()
     }
 
     #[cfg(feature = "vulkan")]

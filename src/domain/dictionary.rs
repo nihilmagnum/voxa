@@ -1,5 +1,109 @@
 use regex::{Regex, RegexBuilder};
-use std::{ops::Range, sync::LazyLock};
+use std::{collections::HashMap, ops::Range, sync::LazyLock};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DictionaryEntry {
+    spelling: String,
+    variants: Vec<String>,
+}
+
+impl DictionaryEntry {
+    pub fn new(
+        spelling: &str,
+        variants: impl IntoIterator<Item = impl AsRef<str>>,
+    ) -> Option<Self> {
+        let spelling = spelling.trim();
+        if spelling.is_empty() {
+            return None;
+        }
+        let mut entry = Self {
+            spelling: spelling.to_owned(),
+            variants: Vec::new(),
+        };
+        entry.add_variants(variants);
+        Some(entry)
+    }
+
+    pub fn spelling(&self) -> &str {
+        &self.spelling
+    }
+
+    pub fn variants(&self) -> &[String] {
+        &self.variants
+    }
+
+    fn key(&self) -> String {
+        self.spelling.to_lowercase()
+    }
+
+    fn add_variants(&mut self, variants: impl IntoIterator<Item = impl AsRef<str>>) {
+        for variant in variants {
+            let form = variant.as_ref().trim();
+            if !form.is_empty() && form != self.spelling && !self.variants.iter().any(|v| v == form)
+            {
+                self.variants.push(form.to_owned());
+            }
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct PersonalDictionary {
+    entries: Vec<DictionaryEntry>,
+}
+
+impl PersonalDictionary {
+    pub fn restore(saved: impl IntoIterator<Item = DictionaryEntry>) -> Self {
+        let mut entries: Vec<DictionaryEntry> = Vec::new();
+        let mut positions = HashMap::<String, usize>::new();
+        for entry in saved {
+            let index = *positions.entry(entry.key()).or_insert(entries.len());
+            if let Some(first) = entries.get_mut(index) {
+                first.add_variants(entry.variants);
+            } else {
+                entries.push(entry);
+            }
+        }
+        Self { entries }
+    }
+
+    pub fn entries(&self) -> &[DictionaryEntry] {
+        &self.entries
+    }
+
+    pub fn save_entry(
+        &mut self,
+        index: Option<usize>,
+        entry: DictionaryEntry,
+    ) -> Result<(), DuplicateSpelling> {
+        let key = entry.key();
+        if self
+            .entries
+            .iter()
+            .enumerate()
+            .any(|(i, other)| Some(i) != index && other.key() == key)
+        {
+            return Err(DuplicateSpelling);
+        }
+        match index {
+            Some(i) => self.entries[i] = entry,
+            None => self.entries.push(entry),
+        }
+        Ok(())
+    }
+
+    pub fn remove(&mut self, index: usize) {
+        self.entries.remove(index);
+    }
+
+    pub fn compile(&self) -> Dictionary {
+        let entries = self.entries.iter().filter_map(Term::new).collect();
+        Dictionary { entries }
+    }
+}
+
+#[derive(Debug)]
+pub struct DuplicateSpelling;
 
 #[derive(Default)]
 pub struct Dictionary {
@@ -17,12 +121,9 @@ struct Substitution<'a> {
 }
 
 impl Term {
-    fn new<'a>(spelling: &'a str, variants: impl Iterator<Item = &'a str>) -> Option<Self> {
-        if spelling.is_empty() {
-            return None;
-        }
-        let mut forms = variants.filter(|s| !s.is_empty()).collect::<Vec<_>>();
-        forms.push(spelling);
+    fn new(entry: &DictionaryEntry) -> Option<Self> {
+        let mut forms: Vec<_> = entry.variants.iter().map(String::as_str).collect();
+        forms.push(entry.spelling());
         forms.sort_by_key(|form| std::cmp::Reverse(form.len()));
         let pattern = forms
             .into_iter()
@@ -30,7 +131,7 @@ impl Term {
             .collect::<Vec<_>>()
             .join("|");
         Some(Self {
-            spelling: spelling.to_owned(),
+            spelling: entry.spelling.clone(),
             pattern: RegexBuilder::new(&pattern)
                 .case_insensitive(true)
                 .build()
@@ -59,12 +160,6 @@ impl Term {
 }
 
 impl Dictionary {
-    pub fn add<'a>(&mut self, spelling: &'a str, variants: impl Iterator<Item = &'a str>) {
-        if let Some(term) = Term::new(spelling, variants) {
-            self.entries.push(term);
-        }
-    }
-
     pub fn terms(&self) -> impl Iterator<Item = &str> {
         self.entries.iter().map(|term| term.spelling.as_str())
     }
