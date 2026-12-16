@@ -15,7 +15,7 @@ use voxa::application::{
     CatalogState, CloudProvider, Download, DownloadTarget, Editor, Model, ModelCatalog, ModelError,
     ModelKind, ModelService,
 };
-use voxa::domain::EditMode;
+use voxa::domain::{EditMode, EditSettings};
 
 pub fn add_page(
     locale: &Locale,
@@ -72,8 +72,8 @@ pub fn add_page(
     disabled.set_xalign(0.);
     disabled.add_css_class("caption");
     editors.append(&disabled);
-    let mode = edit_mode(locale, &summary, settings.edit_mode);
-    editors.append(&mode);
+    let editing = editing_options(locale, &summary, settings.editing);
+    editors.append(&editing);
     let providers = gtk::Stack::new();
     let choices = gtk::StackSwitcher::builder().stack(&providers).build();
     choices.add_css_class("segments");
@@ -119,7 +119,7 @@ pub fn add_page(
         .invert_boolean()
         .build();
     for control in [
-        mode.upcast_ref::<gtk::Widget>(),
+        editing.upcast_ref::<gtk::Widget>(),
         choices.upcast_ref(),
         providers.upcast_ref(),
     ] {
@@ -133,24 +133,48 @@ pub fn add_page(
     page.open
 }
 
-fn edit_mode(locale: &Locale, summary: &Summary, selected: EditMode) -> gtk::Box {
-    let summary = summary.clone();
+fn editing_options(locale: &Locale, summary: &Summary, settings: EditSettings) -> gtk::Box {
     let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
     card.add_css_class("surface");
+    let mode_summary = summary.clone();
     card.append(&mode_row(
         locale,
         text::EDIT_MODE,
         text::EDIT_MODE_HINT,
         [EditMode::Gentle, EditMode::Concise],
-        selected,
+        settings.mode(),
         move |mode| {
-            if summary.service.set_edit_mode(mode).is_err() {
-                summary.title.set(text::MODEL_SAVE_FAILED);
+            if mode_summary.service.set_edit_mode(mode).is_err() {
+                mode_summary.title.set(text::MODEL_SAVE_FAILED);
                 return false;
             }
-            summary.update();
+            mode_summary.update();
             true
         },
+    ));
+    card.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    let validate = gtk::Switch::builder()
+        .active(settings.validation_enabled())
+        .build();
+    validate.add_css_class("revision");
+    let summary = summary.clone();
+    validate.connect_state_set(move |switch, enabled| {
+        if switch.state() == enabled {
+            return glib::Propagation::Proceed;
+        }
+        if summary.service.set_edit_validation(enabled).is_err() {
+            switch.set_active(switch.state());
+            summary.title.set(text::MODEL_SAVE_FAILED);
+            return glib::Propagation::Stop;
+        }
+        summary.update();
+        glib::Propagation::Proceed
+    });
+    card.append(&row(
+        locale,
+        text::VALIDATE_EDITS,
+        &locale.label(text::VALIDATE_EDITS_HINT),
+        &validate,
     ));
     card
 }

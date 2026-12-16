@@ -107,6 +107,7 @@ pub const PANEL_COPY: Text = tr("Скопировать текст", "Copy text"
 pub const PANEL_COPYING: Text = tr("Копирование…", "Copying…");
 pub const PANEL_COPY_FAILED: Text = tr("Скопируйте в окне Voxa", "Copy in the Voxa window");
 pub const PANEL_EDIT_FAILED: Text = tr("Правка недоступна", "Editing unavailable");
+pub const PANEL_EMPTY_RESPONSE: Text = tr("Пустой ответ", "Empty response");
 pub const PANEL_EDIT_REJECTED: Text = tr("Правка отклонена", "Edit rejected");
 pub const PANEL_EDIT_SKIPPED: Text = tr("Правка пропущена", "Editing skipped");
 pub const CLIPBOARD_RESTORE_FAILED: Text = tr(
@@ -123,6 +124,10 @@ pub const ORIGINAL: Text = tr("Исходная расшифровка", "Origin
 pub const REVISION_FAILED: Text = tr(
     "Правка недоступна. Использована исходная расшифровка.",
     "Editing is unavailable. Used the original transcript.",
+);
+pub const EMPTY_EDIT_RESPONSE: Text = tr(
+    "Модель вернула пустой ответ. Использована исходная расшифровка.",
+    "The model returned an empty response. Used the original transcript.",
 );
 pub const EDIT_REJECTED: Text = tr(
     "Правка не прошла проверку. Использована исходная расшифровка.",
@@ -282,6 +287,11 @@ impl From<EditMode> for Text {
 pub const EDIT_MODE_HINT: Text = tr(
     "В режиме «Кратко» модель убирает слова-паразиты и сокращает фразы.",
     "Concise mode removes filler words and rephrases sentences to make them shorter.",
+);
+pub const VALIDATE_EDITS: Text = tr("Проверять правки", "Check edits");
+pub const VALIDATE_EDITS_HINT: Text = tr(
+    "Без проверки Voxa примет даже правки с другим смыслом.",
+    "When off, Voxa accepts edits even if they change the meaning.",
 );
 pub fn cloud_edit(provider: &str) -> Text {
     tr("Правка", "Editing").map(|label| format!("{label} · {provider}"))

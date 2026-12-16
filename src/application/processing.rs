@@ -41,9 +41,9 @@ pub fn process_recording(
         Postprocessing::Unavailable(failure) => {
             ResultText::without_revision(&raw, dictionary).with_edit_failure(*failure)
         }
-        Postprocessing::Enabled { editor, mode } => {
-            let edited = revise(editor, *mode, &raw);
-            ResultText::prepare(raw, edited, dictionary, *mode)
+        Postprocessing::Enabled { editor, editing } => {
+            let edited = revise(editor, editing.mode(), &raw);
+            ResultText::prepare(raw, edited, dictionary, *editing)
         }
     };
     if transcript.ending_checked_separately {

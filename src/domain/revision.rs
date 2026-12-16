@@ -15,8 +15,35 @@ pub enum EditMode {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EditSettings {
+    mode: EditMode,
+    validate: bool,
+}
+
+impl EditSettings {
+    pub fn new(mode: EditMode, validate: bool) -> Self {
+        Self { mode, validate }
+    }
+
+    pub fn mode(&self) -> EditMode {
+        self.mode
+    }
+
+    pub fn validation_enabled(&self) -> bool {
+        self.validate
+    }
+}
+
+impl Default for EditSettings {
+    fn default() -> Self {
+        Self::new(EditMode::default(), true)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditFailure {
     Local,
+    EmptyResponse,
     Rejected,
     Cloud,
     CloudAccess,
@@ -49,15 +76,21 @@ impl ResultText {
         raw: String,
         edited: Result<String, EditFailure>,
         dictionary: &Dictionary,
-        mode: EditMode,
+        editing: EditSettings,
     ) -> Self {
-        let original = Self::without_revision(&raw, dictionary);
+        let original = || Self::without_revision(&raw, dictionary);
         let candidate = match edited {
+            Ok(text) if text.trim().is_empty() => {
+                return original().with_edit_failure(EditFailure::EmptyResponse);
+            }
             Ok(text) => dictionary.apply(&text),
-            Err(failure) => return original.with_edit_failure(failure),
+            Err(failure) => return original().with_edit_failure(failure),
         };
-        if !mode.accepts(original.text(), &candidate) {
-            return original.with_edit_failure(EditFailure::Rejected);
+        if editing.validate {
+            let original = original();
+            if !editing.mode.accepts(original.text(), &candidate) {
+                return original.with_edit_failure(EditFailure::Rejected);
+            }
         }
         Self::new(candidate)
     }
@@ -258,11 +291,11 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
 
 impl EditMode {
     fn accepts(self, original: &str, edited: &str) -> bool {
-        let source = tokens(original);
         let result = tokens(edited);
         if result.is_empty() {
             return false;
         }
+        let source = tokens(original);
         preserves_words(&source, &result)
             || self == Self::Concise && concise::accepts(source, &result)
     }

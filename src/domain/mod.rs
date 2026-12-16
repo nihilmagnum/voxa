@@ -5,4 +5,4 @@ mod revision;
 pub use dictation::{Action, Capture, Delivery, Dictation, Shortcut};
 pub use dictionary::{Dictionary, DictionaryEntry, PersonalDictionary};
 pub(crate) use revision::{CORRECTIONS, FILLERS};
-pub use revision::{EditFailure, EditMode, ResultText};
+pub use revision::{EditFailure, EditMode, EditSettings, ResultText};

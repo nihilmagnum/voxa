@@ -1,7 +1,7 @@
 use super::{
     ApiBase, ApiKeys, CompatibleEditor, ConnectionError, KeyAccount, ServerKey, ServerModelId,
 };
-use crate::domain::{EditFailure, EditMode};
+use crate::domain::{EditFailure, EditMode, EditSettings};
 use async_channel::{Receiver, Sender};
 use futures_lite::future::BoxedLocal;
 use serde::{Deserialize, Serialize};
@@ -89,6 +89,28 @@ enum SavedEditMode {
     Concise,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "EditSettings")]
+struct SavedEditSettings {
+    #[serde(default, with = "SavedEditMode", getter = "EditSettings::mode")]
+    edit_mode: EditMode,
+    #[serde(
+        default = "default_edit_validation",
+        getter = "EditSettings::validation_enabled"
+    )]
+    validate_edits: bool,
+}
+
+fn default_edit_validation() -> bool {
+    EditSettings::default().validation_enabled()
+}
+
+impl From<SavedEditSettings> for EditSettings {
+    fn from(saved: SavedEditSettings) -> Self {
+        Self::new(saved.edit_mode, saved.validate_edits)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ModelSettings {
     whisper: String,
@@ -100,8 +122,8 @@ pub struct ModelSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pending_key_removal: Option<ServerKey>,
     postprocessing: bool,
-    #[serde(default, with = "SavedEditMode")]
-    pub edit_mode: EditMode,
+    #[serde(flatten, with = "SavedEditSettings")]
+    pub editing: EditSettings,
 }
 
 impl Default for ModelSettings {
@@ -113,7 +135,7 @@ impl Default for ModelSettings {
             inactive_server: None,
             pending_key_removal: None,
             postprocessing: true,
-            edit_mode: EditMode::default(),
+            editing: EditSettings::default(),
         }
     }
 }
@@ -209,7 +231,10 @@ impl ModelSettings {
 pub enum Postprocessing {
     Disabled,
     Unavailable(EditFailure),
-    Enabled { editor: Editor, mode: EditMode },
+    Enabled {
+        editor: Editor,
+        editing: EditSettings,
+    },
 }
 
 pub struct ProcessingPlan {
@@ -391,7 +416,7 @@ impl ModelService {
             }
             Some(settings) => Postprocessing::Enabled {
                 editor: settings.editor,
-                mode: settings.edit_mode,
+                editing: settings.editing,
             },
         };
         Some(ProcessingPlan {
@@ -433,7 +458,13 @@ impl ModelService {
 
     pub fn set_edit_mode(&self, mode: EditMode) -> Result<(), ModelError> {
         let mut settings = self.settings().ok_or(ModelError::Settings)?;
-        settings.edit_mode = mode;
+        settings.editing = EditSettings::new(mode, settings.editing.validation_enabled());
+        self.save(settings)
+    }
+
+    pub fn set_edit_validation(&self, enabled: bool) -> Result<(), ModelError> {
+        let mut settings = self.settings().ok_or(ModelError::Settings)?;
+        settings.editing = EditSettings::new(settings.editing.mode(), enabled);
         self.save(settings)
     }
 
@@ -712,7 +743,7 @@ mod tests {
     }
 
     #[test]
-    fn editing_mode_is_saved_and_fixed_at_the_start_of_dictation() {
+    fn editing_settings_are_saved_and_fixed_at_the_start_of_dictation() {
         let initial =
             serde_json::from_str(r#"{"whisper":"medium","editor":"local","postprocessing":true}"#)
                 .unwrap();
@@ -723,22 +754,20 @@ mod tests {
         let models = ModelService::open(store, TestKeys::default(), None);
         let first = models.begin_dictation().unwrap();
         models.set_edit_mode(EditMode::Concise).unwrap();
+        models.set_edit_validation(false).unwrap();
         let saved = serde_json::to_string(&models.settings().unwrap()).unwrap();
         let restored: ModelSettings = serde_json::from_str(&saved).unwrap();
-        assert_eq!(restored.edit_mode, EditMode::Concise);
+        assert_eq!(
+            restored.editing,
+            EditSettings::new(EditMode::Concise, false)
+        );
         assert!(matches!(
             first.postprocessing,
-            Postprocessing::Enabled {
-                mode: EditMode::Gentle,
-                ..
-            }
+            Postprocessing::Enabled { editing, .. } if editing == EditSettings::new(EditMode::Gentle, true)
         ));
         assert!(matches!(
             models.begin_dictation().unwrap().postprocessing,
-            Postprocessing::Enabled {
-                mode: EditMode::Concise,
-                ..
-            }
+            Postprocessing::Enabled { editing, .. } if editing == restored.editing
         ));
     }
 

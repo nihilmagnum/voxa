@@ -2,7 +2,10 @@ use voxa::{
     application::{
         DEFAULT_EDITOR, Failure, Postprocessing, Transcription, parse_dictionary, process_recording,
     },
-    domain::{Action, Capture, Dictation, Dictionary, EditFailure, EditMode, ResultText, Shortcut},
+    domain::{
+        Action, Capture, Dictation, Dictionary, EditFailure, EditMode, EditSettings, ResultText,
+        Shortcut,
+    },
     infrastructure::{self, Audio, Whisper, revise},
 };
 
@@ -19,7 +22,7 @@ fn edit(text: &str, words: &str, revise: impl FnOnce(&str) -> Option<String>) ->
         |_| Ok(text.into()),
         &Postprocessing::Enabled {
             editor: DEFAULT_EDITOR.into(),
-            mode: EditMode::Gentle,
+            editing: EditSettings::default(),
         },
         |_, _, raw| revise(raw).ok_or(EditFailure::Local),
     )
@@ -260,7 +263,7 @@ fn local_voice_to_text() {
         |dictionary| recognizer.recognize(Audio::from_pcm(audio), dictionary),
         &Postprocessing::Enabled {
             editor: DEFAULT_EDITOR.into(),
-            mode: EditMode::Gentle,
+            editing: EditSettings::default(),
         },
         revise,
     )
@@ -285,7 +288,7 @@ fn a_recovered_ending_always_needs_review() {
             },
             &Postprocessing::Enabled {
                 editor: DEFAULT_EDITOR.into(),
-                mode: EditMode::Gentle,
+                editing: EditSettings::default(),
             },
             |_, _, _| edit,
         )

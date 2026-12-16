@@ -77,7 +77,9 @@ Under **Models → Post-processing**, turn on **Text editing** and choose a mode
 - **Gentle** (default) keeps your wording, adds punctuation and handles spoken corrections. “Move the meeting to Tuesday, sorry, Thursday” → “Move the meeting to Thursday.”
 - **Concise** removes filler and lets the model rephrase what you said. “So, um, I just wanted to ask if you could please check the build” → “Could you please check the build?” Review the result before sending if exact wording matters.
 
-If the model is unavailable or Voxa rejects its edit, you get the original transcript with dictionary substitutions. The Voxa window shows the reason. Voxa won't send your text to another service if editing fails.
+**Check edits** is on by default in both modes. Voxa compares the edit with the transcript and rejects unexpected changes. Turn it off to accept edits even if the model changes the meaning, a name or a number. Automatic insertion still works.
+
+If the model is unavailable or returns an empty response, Voxa uses the original transcript with dictionary substitutions. The same applies if Voxa rejects the edit. The Voxa window shows the reason. Voxa won't send your text to another service if editing fails.
 
 ### On this computer
 
