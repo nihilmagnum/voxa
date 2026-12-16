@@ -1,5 +1,5 @@
 use super::{
-    DownloadTarget, Locale, Localized, ModelError, ModelService, Text, model_error, text,
+    DownloadTarget, Locale, Localized, ModelError, ModelService, mode_row, model_error, row, text,
     track_download,
 };
 use gtk::{glib, prelude::*};
@@ -33,44 +33,25 @@ fn add_search(
     selected: SearchMode,
     error: &Localized<gtk::Label>,
 ) {
-    let choices = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    choices.add_css_class("linked");
-    choices.add_css_class("segments");
-    let fast = gtk::ToggleButton::new();
-    locale.bind(&fast, "label", text::GREEDY);
-    let beam = gtk::ToggleButton::with_label("Beam Search");
-    beam.set_group(Some(&fast));
-    choices.append(&fast);
-    choices.append(&beam);
-    card.append(&row(
+    let service = service.clone();
+    let error = error.clone();
+    card.append(&mode_row(
         locale,
         text::SEARCH_MODE,
-        &locale.label(text::SEARCH_HINT),
-        &choices,
+        text::SEARCH_HINT,
+        [SearchMode::Greedy, SearchMode::Beam],
+        selected,
+        move |search| {
+            save(
+                &service,
+                RecognitionSettings {
+                    search,
+                    ..service.recognition()
+                },
+                &error,
+            )
+        },
     ));
-
-    fast.set_active(selected == SearchMode::Greedy);
-    beam.set_active(selected == SearchMode::Beam);
-    for (button, other, search) in [
-        (&fast, &beam, SearchMode::Greedy),
-        (&beam, &fast, SearchMode::Beam),
-    ] {
-        let service = service.clone();
-        let error = error.clone();
-        let other = other.downgrade();
-        button.connect_toggled(move |button| {
-            if !button.is_active() {
-                return;
-            }
-            let current = service.recognition();
-            if current.search != search
-                && !save(&service, RecognitionSettings { search, ..current }, &error)
-                && let Some(previous) = other.upgrade()
-            {
-                previous.set_active(true);
-            }
-        });
-    }
 }
 
 fn add_vad(
@@ -146,30 +127,6 @@ fn add_vad(
             });
         }
     ));
-}
-
-fn row(
-    locale: &Locale,
-    title: Text,
-    hint: &gtk::Label,
-    control: &impl IsA<gtk::Widget>,
-) -> gtk::Box {
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-    row.add_css_class("recognition-row");
-    let labels = gtk::Box::new(gtk::Orientation::Vertical, 3);
-    labels.set_hexpand(true);
-    let title = locale.label(title);
-    title.set_xalign(0.);
-    title.set_mnemonic_widget(Some(control));
-    labels.append(&title);
-    hint.set_xalign(0.);
-    hint.set_wrap(true);
-    hint.add_css_class("caption");
-    labels.append(hint);
-    row.append(&labels);
-    control.set_valign(gtk::Align::Center);
-    row.append(control);
-    row
 }
 
 fn save(

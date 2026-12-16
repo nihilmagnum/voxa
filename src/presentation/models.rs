@@ -15,6 +15,7 @@ use voxa::application::{
     CatalogState, CloudProvider, Download, DownloadTarget, Editor, Model, ModelCatalog, ModelError,
     ModelKind, ModelService,
 };
+use voxa::domain::EditMode;
 
 pub fn add_page(
     locale: &Locale,
@@ -71,6 +72,8 @@ pub fn add_page(
     disabled.set_xalign(0.);
     disabled.add_css_class("caption");
     editors.append(&disabled);
+    let mode = edit_mode(locale, &summary, settings.edit_mode);
+    editors.append(&mode);
     let providers = gtk::Stack::new();
     let choices = gtk::StackSwitcher::builder().stack(&providers).build();
     choices.add_css_class("segments");
@@ -115,17 +118,107 @@ pub fn add_page(
         .sync_create()
         .invert_boolean()
         .build();
-    enabled
-        .bind_property("active", &choices, "visible")
-        .sync_create()
-        .build();
-    enabled
-        .bind_property("active", &providers, "visible")
-        .sync_create()
-        .build();
+    for control in [
+        mode.upcast_ref::<gtk::Widget>(),
+        choices.upcast_ref(),
+        providers.upcast_ref(),
+    ] {
+        enabled
+            .bind_property("active", control, "visible")
+            .sync_create()
+            .build();
+    }
     speech.connect_map(move |_| whisper.refresh());
     local.connect_map(move |_| ollama.refresh());
     page.open
+}
+
+fn edit_mode(locale: &Locale, summary: &Summary, selected: EditMode) -> gtk::Box {
+    let summary = summary.clone();
+    let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    card.add_css_class("surface");
+    card.append(&mode_row(
+        locale,
+        text::EDIT_MODE,
+        text::EDIT_MODE_HINT,
+        [EditMode::Gentle, EditMode::Concise],
+        selected,
+        move |mode| {
+            if summary.service.set_edit_mode(mode).is_err() {
+                summary.title.set(text::MODEL_SAVE_FAILED);
+                return false;
+            }
+            summary.update();
+            true
+        },
+    ));
+    card
+}
+
+fn mode_row<T: Copy + Eq + Into<Text> + 'static>(
+    locale: &Locale,
+    title: Text,
+    hint: Text,
+    options: [T; 2],
+    selected: T,
+    save: impl Fn(T) -> bool + 'static,
+) -> gtk::Box {
+    let choices = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    choices.add_css_class("linked");
+    choices.add_css_class("segments");
+    let [first, second] = options;
+    let [left, right] = options.map(|mode| {
+        let button = gtk::ToggleButton::new();
+        locale.bind(&button, "label", mode.into());
+        choices.append(&button);
+        button
+    });
+    right.set_group(Some(&left));
+    left.set_active(selected == first);
+    right.set_active(selected == second);
+    let save = Rc::new(save);
+    let restoring = Rc::new(Cell::new(false));
+    for (mode, button, other) in [(first, &left, &right), (second, &right, &left)] {
+        let save = save.clone();
+        let restoring = restoring.clone();
+        let other = other.downgrade();
+        button.connect_toggled(move |button| {
+            if button.is_active()
+                && !restoring.get()
+                && !save(mode)
+                && let Some(previous) = other.upgrade()
+            {
+                restoring.set(true);
+                previous.set_active(true);
+                restoring.set(false);
+            }
+        });
+    }
+    row(locale, title, &locale.label(hint), &choices)
+}
+
+fn row(
+    locale: &Locale,
+    title: Text,
+    hint: &gtk::Label,
+    control: &impl IsA<gtk::Widget>,
+) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    row.add_css_class("option-row");
+    let labels = gtk::Box::new(gtk::Orientation::Vertical, 3);
+    labels.set_hexpand(true);
+    let title = locale.label(title);
+    title.set_xalign(0.);
+    title.set_mnemonic_widget(Some(control));
+    labels.append(&title);
+    hint.set_xalign(0.);
+    hint.set_wrap(true);
+    hint.add_css_class("caption");
+    labels.append(hint);
+    row.append(&labels);
+    control.set_valign(gtk::Align::Center);
+    row.append(control);
+    row
 }
 
 #[derive(Clone)]
@@ -158,7 +251,7 @@ impl Summary {
             }
         };
         self.title
-            .set(text::GENTLE_EDIT.map(|label| format!("{label} · {source} · {name}")));
+            .set(text::EDIT_TEXT.map(|label| format!("{label} · {source} · {name}")));
         let enabled = settings.enabled_editor().is_some();
         self.enabled.set_active(enabled);
         self.location

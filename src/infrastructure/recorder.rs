@@ -90,7 +90,7 @@ impl Recorder for Probe {
 
     fn finish(&self, (): (), _: impl FnOnce() -> Dictionary) -> Result<ProcessingStage, Failure> {
         let sample = "Проверка Voxa";
-        let result = ResultText::prepare(sample.into(), Ok(sample.into()), &Dictionary::default());
+        let result = ResultText::without_revision(sample, &Dictionary::default());
         self.0
             .try_send(Event::Processed(Ok(result)))
             .map_err(|_| Failure::Recognition)?;

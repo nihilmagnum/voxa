@@ -1,7 +1,7 @@
 use super::{
     ApiBase, ApiKeys, CompatibleEditor, ConnectionError, KeyAccount, ServerKey, ServerModelId,
 };
-use crate::domain::EditFailure;
+use crate::domain::{EditFailure, EditMode};
 use async_channel::{Receiver, Sender};
 use futures_lite::future::BoxedLocal;
 use serde::{Deserialize, Serialize};
@@ -82,6 +82,13 @@ pub struct RecognitionSettings {
     pub vad: bool,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "EditMode", rename_all = "snake_case")]
+enum SavedEditMode {
+    Gentle,
+    Concise,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ModelSettings {
     whisper: String,
@@ -93,6 +100,8 @@ pub struct ModelSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pending_key_removal: Option<ServerKey>,
     postprocessing: bool,
+    #[serde(default, with = "SavedEditMode")]
+    pub edit_mode: EditMode,
 }
 
 impl Default for ModelSettings {
@@ -104,6 +113,7 @@ impl Default for ModelSettings {
             inactive_server: None,
             pending_key_removal: None,
             postprocessing: true,
+            edit_mode: EditMode::default(),
         }
     }
 }
@@ -199,7 +209,7 @@ impl ModelSettings {
 pub enum Postprocessing {
     Disabled,
     Unavailable(EditFailure),
-    Enabled(Editor),
+    Enabled { editor: Editor, mode: EditMode },
 }
 
 pub struct ProcessingPlan {
@@ -379,7 +389,10 @@ impl ModelService {
             {
                 Postprocessing::Unavailable(EditFailure::KeyChange)
             }
-            Some(settings) => Postprocessing::Enabled(settings.editor),
+            Some(settings) => Postprocessing::Enabled {
+                editor: settings.editor,
+                mode: settings.edit_mode,
+            },
         };
         Some(ProcessingPlan {
             path,
@@ -415,6 +428,12 @@ impl ModelService {
     pub fn set_postprocessing(&self, enabled: bool) -> Result<(), ModelError> {
         let mut settings = self.settings().ok_or(ModelError::Settings)?;
         settings.set_postprocessing(enabled);
+        self.save(settings)
+    }
+
+    pub fn set_edit_mode(&self, mode: EditMode) -> Result<(), ModelError> {
+        let mut settings = self.settings().ok_or(ModelError::Settings)?;
+        settings.edit_mode = mode;
         self.save(settings)
     }
 
@@ -693,6 +712,37 @@ mod tests {
     }
 
     #[test]
+    fn editing_mode_is_saved_and_fixed_at_the_start_of_dictation() {
+        let initial =
+            serde_json::from_str(r#"{"whisper":"medium","editor":"local","postprocessing":true}"#)
+                .unwrap();
+        let store = TestStore {
+            initial: Some(initial),
+            ..Default::default()
+        };
+        let models = ModelService::open(store, TestKeys::default(), None);
+        let first = models.begin_dictation().unwrap();
+        models.set_edit_mode(EditMode::Concise).unwrap();
+        let saved = serde_json::to_string(&models.settings().unwrap()).unwrap();
+        let restored: ModelSettings = serde_json::from_str(&saved).unwrap();
+        assert_eq!(restored.edit_mode, EditMode::Concise);
+        assert!(matches!(
+            first.postprocessing,
+            Postprocessing::Enabled {
+                mode: EditMode::Gentle,
+                ..
+            }
+        ));
+        assert!(matches!(
+            models.begin_dictation().unwrap().postprocessing,
+            Postprocessing::Enabled {
+                mode: EditMode::Concise,
+                ..
+            }
+        ));
+    }
+
+    #[test]
     fn dictation_requires_vad_to_be_installed_at_the_start() {
         let recognition = RecognitionSettings {
             search: SearchMode::Beam,
@@ -740,7 +790,10 @@ mod tests {
         assert_eq!(keys.saved_provider.get(), None);
         assert!(matches!(
             plan.postprocessing,
-            Postprocessing::Enabled(Editor::Cloud { .. })
+            Postprocessing::Enabled {
+                editor: Editor::Cloud { .. },
+                ..
+            }
         ));
 
         let mut saving = pin!(models.connect_cloud(provider, "second".into()));
@@ -752,7 +805,7 @@ mod tests {
             &parse_dictionary("Voxa = вокса"),
             |_| Ok("Привет, вокса".into()),
             &plan.postprocessing,
-            |_, _| panic!("Unexpected request during key change"),
+            |_, _, _| panic!("Unexpected request during key change"),
         )
         .unwrap();
         assert_eq!(result.edit_failure(), Some(EditFailure::KeyChange));
@@ -761,7 +814,10 @@ mod tests {
         assert_eq!(keys.saved_provider.get(), Some(provider));
         assert!(matches!(
             models.begin_dictation().unwrap().postprocessing,
-            Postprocessing::Enabled(Editor::Cloud { .. })
+            Postprocessing::Enabled {
+                editor: Editor::Cloud { .. },
+                ..
+            }
         ));
     }
 
@@ -784,7 +840,10 @@ mod tests {
         assert_eq!(block_on(selection), Err(ConnectionError::Superseded));
         assert!(matches!(
             plan.postprocessing,
-            Postprocessing::Enabled(Editor::Ollama(_))
+            Postprocessing::Enabled {
+                editor: Editor::Ollama(_),
+                ..
+            }
         ));
         assert!(models.settings().unwrap().server().is_none());
         assert!(keys.slots.borrow().is_empty());
@@ -879,7 +938,7 @@ mod tests {
             &parse_dictionary("Voxa = вокса"),
             |_| Ok("Привет, вокса".into()),
             &plan.postprocessing,
-            |_, _| panic!("Unexpected Ollama request"),
+            |_, _, _| panic!("Unexpected Ollama request"),
         )
         .unwrap();
         assert_eq!(result.text(), "Привет, Voxa");

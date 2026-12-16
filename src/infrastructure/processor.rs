@@ -168,7 +168,7 @@ fn process(
     if job.loading {
         let _ = events.try_send(Event::Processing(ProcessingStage::Recognition));
     }
-    let editing = matches!(postprocessing, Postprocessing::Enabled(_));
+    let editing = matches!(postprocessing, Postprocessing::Enabled { .. });
     let progress = |percent| {
         let _ = events.try_send(Event::Processing(ProcessingStage::Decoding {
             percent,
@@ -179,12 +179,12 @@ fn process(
         &job.dictionary,
         |terms| recognizer.recognize_with_progress(job.audio, terms, recognition, &progress),
         &postprocessing,
-        |editor, text| {
+        |editor, mode, text| {
             let characters = text.chars().count();
             let estimate = pace.estimate(editor, characters);
             let _ = events.try_send(Event::Processing(ProcessingStage::Editing { estimate }));
             let start = Instant::now();
-            let result = revise(editor, text);
+            let result = revise(editor, mode, text);
             if result.is_ok() {
                 pace.observe(editor, characters, start.elapsed());
             }

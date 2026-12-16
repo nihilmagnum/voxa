@@ -85,7 +85,10 @@ impl Feedback {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use voxa::{domain::Dictionary, infrastructure::Language};
+    use voxa::{
+        domain::{Dictionary, EditMode},
+        infrastructure::Language,
+    };
 
     #[test]
     fn edit_failure_keeps_the_delivery_status_and_only_manual_copy_is_actionable() {
@@ -93,6 +96,7 @@ mod tests {
             "Тест".into(),
             Err(EditFailure::Local),
             &Dictionary::default(),
+            EditMode::Gentle,
         );
         let inserted = Feedback::new(&result, InsertionOutcome::Inserted);
         assert_eq!(inserted.title.get(Language::Russian), "Вставлено");

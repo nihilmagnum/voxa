@@ -1,6 +1,7 @@
 use std::{env, fs, time::Instant};
 use voxa::{
     application::{DEFAULT_EDITOR, Postprocessing, parse_dictionary, process_recording},
+    domain::EditMode,
     infrastructure::{self, Audio, Whisper, revise},
 };
 
@@ -24,7 +25,10 @@ fn main() {
                 );
                 Ok(transcript)
             },
-            &Postprocessing::Enabled(DEFAULT_EDITOR.into()),
+            &Postprocessing::Enabled {
+                editor: DEFAULT_EDITOR.into(),
+                mode: EditMode::Gentle,
+            },
             revise,
         )
         .unwrap();

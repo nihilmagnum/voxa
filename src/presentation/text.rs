@@ -1,4 +1,6 @@
 use std::borrow::Cow;
+use voxa::application::SearchMode;
+use voxa::domain::EditMode;
 use voxa::infrastructure::{Language, hotkeys::ShortcutLabels};
 
 #[derive(Clone)]
@@ -241,7 +243,14 @@ pub const MODEL_SETTINGS_UNREADABLE: Text = tr(
 );
 pub const RECOGNITION: Text = tr("Распознавание", "Speech recognition");
 pub const SEARCH_MODE: Text = tr("Режим распознавания", "Decoding mode");
-pub const GREEDY: Text = tr("Быстрый", "Fast");
+impl From<SearchMode> for Text {
+    fn from(mode: SearchMode) -> Self {
+        match mode {
+            SearchMode::Greedy => tr("Быстрый", "Fast"),
+            SearchMode::Beam => tr("Beam Search", "Beam Search"),
+        }
+    }
+}
 pub const SEARCH_HINT: Text = tr(
     "Beam Search сравнивает варианты и может занять больше времени.",
     "Beam Search compares alternatives and can take longer.",
@@ -260,7 +269,20 @@ pub fn vad_download_hint(bytes: u64) -> Text {
     }
 }
 pub const POSTPROCESSING: Text = tr("Постобработка", "Post-processing");
-pub const GENTLE_EDIT: Text = tr("Бережная правка", "Gentle editing");
+pub const EDIT_TEXT: Text = tr("Правка текста", "Text editing");
+pub const EDIT_MODE: Text = tr("Режим правки", "Editing mode");
+impl From<EditMode> for Text {
+    fn from(mode: EditMode) -> Self {
+        match mode {
+            EditMode::Gentle => tr("Бережно", "Gentle"),
+            EditMode::Concise => tr("Кратко", "Concise"),
+        }
+    }
+}
+pub const EDIT_MODE_HINT: Text = tr(
+    "В режиме «Кратко» модель убирает слова-паразиты и сокращает фразы.",
+    "Concise mode removes filler words and rephrases sentences to make them shorter.",
+);
 pub fn cloud_edit(provider: &str) -> Text {
     tr("Правка", "Editing").map(|label| format!("{label} · {provider}"))
 }
@@ -445,8 +467,8 @@ pub const WHISPER_MISSING: Text = tr(
     "Download a Whisper model or choose an installed one.",
 );
 pub const EDITOR_READY: Text = tr(
-    "Правка пунктуации, запинок и оговорок на этом устройстве.",
-    "Correct punctuation, hesitations and slips of the tongue on this device.",
+    "Текст обрабатывается на этом устройстве.",
+    "Text is edited on this device.",
 );
 pub const EDITOR_MISSING: Text = tr(
     "Выберите или скачайте модель. Пока правка недоступна, текст можно скопировать вручную.",

@@ -2,7 +2,7 @@ use voxa::{
     application::{
         DEFAULT_EDITOR, Failure, Postprocessing, Transcription, parse_dictionary, process_recording,
     },
-    domain::{Action, Capture, Dictation, Dictionary, EditFailure, ResultText, Shortcut},
+    domain::{Action, Capture, Dictation, Dictionary, EditFailure, EditMode, ResultText, Shortcut},
     infrastructure::{self, Audio, Whisper, revise},
 };
 
@@ -17,8 +17,11 @@ fn edit(text: &str, words: &str, revise: impl FnOnce(&str) -> Option<String>) ->
     process_recording(
         &parse_dictionary(words),
         |_| Ok(text.into()),
-        &Postprocessing::Enabled(DEFAULT_EDITOR.into()),
-        |_, raw| revise(raw).ok_or(EditFailure::Local),
+        &Postprocessing::Enabled {
+            editor: DEFAULT_EDITOR.into(),
+            mode: EditMode::Gentle,
+        },
+        |_, _, raw| revise(raw).ok_or(EditFailure::Local),
     )
     .unwrap()
 }
@@ -162,7 +165,7 @@ fn disabling_revision_keeps_dictionary_spelling_and_the_original_target() {
         &parse_dictionary("RabbitMQ = рэббит эм кью"),
         |_| Ok("Ну, проверь рэббит эм кью".into()),
         &Postprocessing::Disabled,
-        |_, _| panic!("Unexpected revision request"),
+        |_, _, _| panic!("Unexpected revision request"),
     )
     .unwrap();
     assert_eq!(result.text(), "Ну, проверь RabbitMQ");
@@ -236,7 +239,7 @@ fn spoken_request_is_text_and_the_latest_correction_wins() {
     let result = edit(
         "Напиши Диме, что в пятницу, ой, в четверг будет релиз.",
         "",
-        |raw| revise(&DEFAULT_EDITOR.into(), raw).ok(),
+        |raw| revise(&DEFAULT_EDITOR.into(), EditMode::Gentle, raw).ok(),
     );
     assert_eq!(result.text(), "Напиши Диме, что в четверг будет релиз.");
 }
@@ -255,7 +258,10 @@ fn local_voice_to_text() {
     let result = process_recording(
         &Dictionary::default(),
         |dictionary| recognizer.recognize(Audio::from_pcm(audio), dictionary),
-        &Postprocessing::Enabled(DEFAULT_EDITOR.into()),
+        &Postprocessing::Enabled {
+            editor: DEFAULT_EDITOR.into(),
+            mode: EditMode::Gentle,
+        },
         revise,
     )
     .unwrap();
@@ -277,8 +283,11 @@ fn a_recovered_ending_always_needs_review() {
                     ending_checked_separately: true,
                 })
             },
-            &Postprocessing::Enabled(DEFAULT_EDITOR.into()),
-            |_, _| edit,
+            &Postprocessing::Enabled {
+                editor: DEFAULT_EDITOR.into(),
+                mode: EditMode::Gentle,
+            },
+            |_, _, _| edit,
         )
         .unwrap();
         assert_eq!(result.edit_failure(), failure);

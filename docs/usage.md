@@ -70,9 +70,12 @@ Quit Voxa with **Ctrl+Q** before using the following commands. For a source inst
 - **Use an existing model.** Run `VOXA_MODEL="$HOME/.local/share/voxa/ggml-large-v3.bin" voxa` with the path to your file. This hides the model picker until you quit.
 - **CPU only.** Start Voxa with `VOXA_CPU=1 voxa`. Voxa also asks local Ollama to use the CPU for editing.
 
-## Gentle editing
+## Text editing
 
-Under **Models → Post-processing**, turn on **Gentle editing** to see the service tabs. Check the active service in the window header before your next recording. You can turn editing off with the same switch.
+Under **Models → Post-processing**, turn on **Text editing** and choose a mode. Voxa saves your choice and applies it to the next dictation with any service. The window header shows the active service.
+
+- **Gentle** (default) keeps your wording, adds punctuation and handles spoken corrections. “Move the meeting to Tuesday, sorry, Thursday” → “Move the meeting to Thursday.”
+- **Concise** removes filler and lets the model rephrase what you said. “So, um, I just wanted to ask if you could please check the build” → “Could you please check the build?” Review the result before sending if exact wording matters.
 
 If the model is unavailable or Voxa rejects its edit, you get the original transcript with dictionary substitutions. The Voxa window shows the reason. Voxa won't send your text to another service if editing fails.
 
