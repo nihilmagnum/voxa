@@ -414,9 +414,11 @@ impl Indicator<'_> {
             Phase::Processing(progress) => {
                 ctx.translate(center, 0.);
                 Self::fill_progress(ctx, half_width, jade, *progress, 0.26)?;
+                let label = self.status.layout().copy();
+                label.set_width(-1);
                 return self.draw_label(
                     ctx,
-                    &self.status.layout(),
+                    &label,
                     0.,
                     CENTER,
                     SINGLE_LINE,
