@@ -4,6 +4,7 @@ mod dictation;
 mod dictionary;
 mod models;
 mod processing;
+mod speech_model;
 pub use crate::domain::DictionaryEntry;
 pub(crate) use compatible::KeySlot;
 pub use compatible::{ApiBase, CompatibleEditor, ServerKey, ServerModelId};
@@ -17,6 +18,7 @@ pub use dictionary::{DictionaryError, DictionaryService, DictionaryStore, parse_
 pub use models::{
     CatalogState, CloudError, CloudProvider, DEFAULT_EDITOR, Download, DownloadTarget, Editor,
     Model, ModelCatalog, ModelError, ModelId, ModelKind, ModelService, ModelSettings, ModelStore,
-    Postprocessing, ProcessingPlan, RecognitionSettings, SearchMode,
+    Postprocessing, ProcessingPlan, RecognitionSettings, SearchMode, SpeechWeights,
 };
 pub use processing::{Failure, Transcription, process_recording};
+pub use speech_model::{SpeechModel, WhisperId};

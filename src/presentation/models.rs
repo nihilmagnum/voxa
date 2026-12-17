@@ -13,7 +13,7 @@ use std::{
 };
 use voxa::application::{
     CatalogState, CloudProvider, Download, DownloadTarget, Editor, Model, ModelCatalog, ModelError,
-    ModelKind, ModelService,
+    ModelId, ModelKind, ModelService, SpeechModel,
 };
 use voxa::domain::{EditMode, EditSettings};
 
@@ -60,7 +60,9 @@ pub fn add_page(
     toggle.append(&enabled);
     editors.append(&toggle);
 
+    let search_mode = recognition::add(locale, &speech, &service);
     let summary = Summary {
+        search_mode,
         service,
         label: locale.dynamic(page.summary, "label"),
         title: locale.dynamic(title, "label"),
@@ -81,8 +83,7 @@ pub fn add_page(
     editors.append(&providers);
     let local = gtk::Box::new(gtk::Orientation::Vertical, 10);
     providers.add_titled(&local, Some("Ollama"), "Ollama");
-    recognition::add(locale, &speech, &summary.service);
-    let whisper = ModelList::new(locale, ModelKind::Whisper, &speech, &summary);
+    let recognizers = ModelList::new(locale, ModelKind::Speech, &speech, &summary);
     let ollama = ModelList::new(locale, ModelKind::Editor, &local, &summary);
     for provider in CloudProvider::ALL {
         cloud::add_provider(locale, &providers, provider, &summary);
@@ -128,7 +129,7 @@ pub fn add_page(
             .sync_create()
             .build();
     }
-    speech.connect_map(move |_| whisper.refresh());
+    speech.connect_map(move |_| recognizers.refresh());
     local.connect_map(move |_| ollama.refresh());
     page.open
 }
@@ -247,6 +248,7 @@ fn row(
 
 #[derive(Clone)]
 struct Summary {
+    search_mode: gtk::Box,
     service: Rc<ModelService>,
     label: Localized<gtk::Label>,
     title: Localized<gtk::Label>,
@@ -259,12 +261,16 @@ impl Summary {
         let Some(settings) = self.service.settings() else {
             return;
         };
-        let whisper = if self.service.whisper_override.is_some() {
+        let selected = settings.speech();
+        self.search_mode.set_visible(
+            self.service.whisper_override.is_some() || matches!(selected, SpeechModel::Whisper(_)),
+        );
+        let speech = if self.service.whisper_override.is_some() {
             Text::plain("VOXA_MODEL".to_owned())
-        } else if self.service.whisper_path().is_some() {
-            Text::plain(display_name(settings.selected(ModelKind::Whisper)))
+        } else if self.service.speech_weights().is_some() {
+            Text::plain(speech_name(selected))
         } else {
-            text::CHOOSE_WHISPER
+            text::CHOOSE_SPEECH
         };
         let provider = provider_tab(settings.editor());
         let (source, name) = match settings.editor() {
@@ -288,7 +294,7 @@ impl Summary {
         } else {
             text::NO_EDITING
         };
-        self.label.set(text::model_summary(whisper, editor));
+        self.label.set(text::model_summary(speech, editor));
     }
 }
 
@@ -388,7 +394,7 @@ impl ModelList {
     }
 
     fn enabled(&self) -> bool {
-        self.kind == ModelKind::Whisper
+        self.kind == ModelKind::Speech
             || self
                 .summary
                 .service
@@ -405,7 +411,7 @@ impl ModelList {
         }
         self.rows.set_sensitive(false);
         self.notice.widget.remove_css_class("warning");
-        if self.kind == ModelKind::Whisper
+        if self.kind == ModelKind::Speech
             && let Some(path) = &self.summary.service.whisper_override
         {
             self.notice.set(text::whisper_override(path));
@@ -455,11 +461,12 @@ impl ModelList {
             CatalogState::OllamaUnavailable => text::OLLAMA_ERROR,
             CatalogState::Updating => text::UPDATING,
             CatalogState::Cached => text::CACHED,
-            CatalogState::InstalledOnly if catalog.models.is_empty() => text::CATALOG_EMPTY,
-            CatalogState::InstalledOnly => text::INSTALLED_ONLY,
+            CatalogState::Unavailable if self.kind == ModelKind::Speech => text::WHISPER_OFFLINE,
+            CatalogState::Unavailable if catalog.models.is_empty() => text::CATALOG_EMPTY,
+            CatalogState::Unavailable => text::INSTALLED_ONLY,
             CatalogState::Ready => match (self.kind, available) {
-                (ModelKind::Whisper, true) => text::WHISPER_READY,
-                (ModelKind::Whisper, false) => text::WHISPER_MISSING,
+                (ModelKind::Speech, true) => text::SPEECH_READY,
+                (ModelKind::Speech, false) => text::SPEECH_MISSING,
                 (ModelKind::Editor, true) => text::EDITOR_READY,
                 (ModelKind::Editor, false) if selected.is_none() => text::CHOOSE_LOCAL,
                 (ModelKind::Editor, false) => text::EDITOR_MISSING,
@@ -492,7 +499,7 @@ impl ModelList {
         let matches = models.iter().filter(|model| {
             query.is_empty()
                 || model.name().to_lowercase().contains(&query)
-                || display_name(model.name()).to_lowercase().contains(&query)
+                || model_name(model).to_lowercase().contains(&query)
         });
         render_models(&self.locale, &self.rows, matches, |model| {
             self.add_row(model.clone(), selected);
@@ -512,7 +519,7 @@ impl ModelList {
             &self.locale,
             &self.rows,
             model.name(),
-            &display_name(model.name()),
+            &model_name(&model),
             Some(&size),
             model.is_selected(selected),
             command,
@@ -546,7 +553,7 @@ impl ModelList {
         self.search.set_sensitive(false);
         self.cancel.set_visible(true);
         self.notice.widget.remove_css_class("warning");
-        let name = display_name(model.name());
+        let name = model_name(model);
         let updates = self.summary.service.download(model.download_target());
         let cancel = updates.clone();
         let handler = self.cancel.connect_clicked(move |_| {
@@ -660,6 +667,20 @@ fn model_row(
     row.append(&action);
     rows.append(&row);
     (!selected).then_some(action)
+}
+
+fn model_name(model: &Model) -> String {
+    match model.id() {
+        ModelId::Speech(speech) => speech_name(speech),
+        ModelId::Editor(tag) => display_name(tag),
+    }
+}
+
+fn speech_name(model: &SpeechModel) -> String {
+    match model {
+        SpeechModel::GigaAmV4 => "GigaAM v4 RNN-T".into(),
+        SpeechModel::Whisper(id) => format!("Whisper {}", display_name(id.as_str())),
+    }
 }
 
 fn display_name(id: &str) -> String {

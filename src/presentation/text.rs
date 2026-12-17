@@ -151,8 +151,8 @@ pub const ENDING_HINT: Text = tr(
 );
 pub const MODEL_UNAVAILABLE: Text = tr("Модель недоступна", "Model unavailable");
 pub const MODEL_HINT: Text = tr(
-    "Откройте «Модели» и проверьте выбор Whisper",
-    "Open Models and check which Whisper model is selected",
+    "Откройте «Модели» и проверьте модель распознавания",
+    "Open Models and check which speech model is selected",
 );
 pub const MIC_UNAVAILABLE: Text = tr("Микрофон недоступен", "Microphone unavailable");
 pub const MIC_HINT: Text = tr(
@@ -247,7 +247,7 @@ pub const MODEL_SETTINGS_UNREADABLE: Text = tr(
     "Couldn’t read models.json. Fix the file and restart Voxa. Until then, you can only copy text manually. Your settings will be preserved.",
 );
 pub const RECOGNITION: Text = tr("Распознавание", "Speech recognition");
-pub const SEARCH_MODE: Text = tr("Режим распознавания", "Decoding mode");
+pub const SEARCH_MODE: Text = tr("Режим Whisper", "Whisper decoding");
 impl From<SearchMode> for Text {
     fn from(mode: SearchMode) -> Self {
         match mode {
@@ -405,7 +405,7 @@ pub const CHOOSE_LOCAL: Text = tr(
 );
 pub const CANCEL_DOWNLOAD: Text = tr("Отменить", "Cancel");
 pub const SEARCH: Text = tr("Поиск по названию", "Search by name");
-pub const CHOOSE_WHISPER: Text = tr("Выберите Whisper", "Choose Whisper model");
+pub const CHOOSE_SPEECH: Text = tr("Выберите модель распознавания", "Choose speech model");
 pub const NO_EDITING: Text = tr("Без правки", "Editing off");
 pub const MODEL_SAVE_FAILED: Text = tr(
     "Не удалось сохранить настройки моделей.",
@@ -468,13 +468,17 @@ pub const INSTALLED_ONLY: Text = tr(
     "Каталог недоступен. Показаны только установленные модели.",
     "Catalog unavailable. Showing installed models only.",
 );
-pub const WHISPER_READY: Text = tr(
-    "Многоязычные модели Whisper. Выбор действует со следующей диктовки.",
-    "Multilingual Whisper models. Your selection applies to the next dictation.",
+pub const WHISPER_OFFLINE: Text = tr(
+    "Каталог Whisper недоступен. Показаны GigaAM и установленные модели.",
+    "Whisper catalog unavailable. Showing GigaAM and installed models.",
 );
-pub const WHISPER_MISSING: Text = tr(
-    "Скачайте модель Whisper или выберите установленную.",
-    "Download a Whisper model or choose an installed one.",
+pub const SPEECH_READY: Text = tr(
+    "GigaAM распознаёт русский и английский. Whisper поддерживает и другие языки.",
+    "GigaAM supports Russian and English. Whisper supports additional languages.",
+);
+pub const SPEECH_MISSING: Text = tr(
+    "Скачайте модель распознавания или выберите установленную.",
+    "Download a speech model or choose an installed one.",
 );
 pub const EDITOR_READY: Text = tr(
     "Текст обрабатывается на этом устройстве.",
@@ -506,10 +510,10 @@ pub const NEW_RECORDING: Text = tr("Новая запись", "New recording");
 pub const COPY: Text = tr("Копировать", "Copy");
 pub const COPIED: Text = tr("Скопировано", "Copied");
 
-pub fn model_summary(whisper: Text, editor: Text) -> Text {
+pub fn model_summary(speech: Text, editor: Text) -> Text {
     Text {
-        ru: format!("{}  ·  {}", whisper.ru, editor.ru).into(),
-        en: format!("{}  ·  {}", whisper.en, editor.en).into(),
+        ru: format!("{}  ·  {}", speech.ru, editor.ru).into(),
+        en: format!("{}  ·  {}", speech.en, editor.en).into(),
     }
 }
 

@@ -5,6 +5,7 @@ set -euo pipefail
 # Use a separate Cargo cache because its native build caches the CMake flags.
 SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
 export SOURCE_DATE_EPOCH CARGO_TARGET_DIR=target/packaging
+export TRANSCRIBE_CMAKE_ARGS=-DGGML_NATIVE=OFF
 package_dir="$PWD/target/debian"
 mkdir -p "$package_dir"
 
@@ -14,7 +15,7 @@ cargo metadata --locked --format-version 1 --filter-platform "$(rustc --print ho
         printf '\n## %s %s (%s)\n' "$name" "$version" "$license"
         crate_dir=${manifest%/*}
         find "$crate_dir" -type f \
-            \( -iname 'license*' -o -iname 'copying*' -o -iname 'unlicense*' -o -iname 'copyright*' -o -iname 'notice*' \) \
+            \( -iname 'license*' -o -iname 'copying*' -o -iname 'unlicense*' -o -iname 'copyright*' -o -iname 'notice*' -o -iname 'third-party-licenses*' \) \
             -printf '%P\0' | LC_ALL=C sort -z |
             while IFS= read -r -d '' file; do
                 printf '\n### %s\n\n' "$file"

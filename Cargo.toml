@@ -1,9 +1,10 @@
 [package]
 name = "voxa"
+default-run = "voxa"
 version = "0.3.0"
 edition = "2024"
 rust-version = "1.93"
-description = "Voice dictation for GNOME Wayland with local Whisper transcription and optional text editing"
+description = "Voice dictation for GNOME Wayland with local Whisper or GigaAM recognition and optional text editing"
 license = "MIT"
 repository = "https://github.com/nihilmagnum/voxa"
 readme = "README.md"
@@ -14,13 +15,14 @@ categories = ["accessibility", "multimedia::audio"]
 maintainer = "nihilmagnum <nihilmagnum@users.noreply.github.com>"
 section = "utils"
 extended-description = """\
-Transcribe speech locally with Whisper and insert the result in the focused application. \
+Transcribe speech locally with Whisper or GigaAM and insert the result in the focused application. \
 Voxa supports global shortcuts, a personal dictionary and optional text editing."""
 copyright = "2026 nihilmagnum"
 license-file = ["LICENSE", "0"]
 depends = "$auto, pulseaudio-utils, ibus, python3-gi, gir1.2-ibus-1.0, libsecret-tools, xwayland"
 assets = [
     ["target/release/voxa", "usr/bin/", "755"],
+    ["target/release/voxa-gigaam", "usr/bin/", "755"],
     ["io.github.nihilmagnum.Voxa.desktop", "usr/share/applications/", "644"],
     ["io.github.nihilmagnum.Voxa.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
     ["README.md", "usr/share/doc/voxa/", "644"],
@@ -37,7 +39,7 @@ assets = [
 
 [features]
 default = ["vulkan"]
-vulkan = ["whisper-rs/vulkan"]
+vulkan = ["whisper-rs/vulkan", "transcribe-cpp/vulkan"]
 
 [dependencies]
 ashpd = { version = "0.13.13", default-features = false, features = ["async-io", "global_shortcuts"] }
@@ -50,6 +52,7 @@ regex = "1"
 rustix = { version = "1", features = ["process", "fs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+transcribe-cpp = { version = "0.6.0", default-features = false }
 ureq = { version = "3", default-features = false, features = ["json", "rustls"] }
 url = "2"
 whisper-rs = { version = "0.16", features = ["raw-api"] }

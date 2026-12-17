@@ -3,52 +3,59 @@ use whisper_rs::{
     WhisperVadContext, WhisperVadParams,
 };
 
-use super::Audio;
+#[cfg(feature = "vulkan")]
+use super::worker::Worker;
+use super::{Audio, gigaam::GigaAm};
 use crate::{
-    application::{Failure, RecognitionSettings, SearchMode, Transcription},
+    application::{Failure, RecognitionSettings, SearchMode, SpeechWeights, Transcription},
     domain::Dictionary,
 };
+use std::path::Path;
 
-pub struct Whisper {
-    path: String,
+pub struct Recognizer {
+    pub(super) weights: SpeechWeights,
     backend: Backend,
 }
 
 enum Backend {
     #[cfg(feature = "vulkan")]
-    Gpu(super::gpu::Worker),
-    Cpu(Decoder),
+    WhisperGpu(Worker),
+    WhisperCpu(Decoder),
+    GigaAm(Box<GigaAm>),
 }
 
-impl Whisper {
+impl Recognizer {
     const WINDOW_SAMPLES: usize = 30 * Audio::RATE;
 
-    pub fn load(path: String, executable: impl AsRef<std::ffi::OsStr>) -> Result<Self, Failure> {
-        #[cfg(feature = "vulkan")]
-        if !super::runtime::cpu_only()
-            && let Ok(worker) = super::gpu::Worker::start(executable, &path)
-        {
-            return Ok(Self {
-                path,
-                backend: Backend::Gpu(worker),
-            });
-        }
-        #[cfg(not(feature = "vulkan"))]
-        let _ = executable;
-        let backend = Self::cpu(&path).map_err(|_| Failure::Model)?;
-        Ok(Self { path, backend })
-    }
-
-    pub(super) fn path(&self) -> &str {
-        &self.path
+    pub fn load(weights: SpeechWeights, executable: impl AsRef<Path>) -> Result<Self, Failure> {
+        let executable = executable.as_ref();
+        let backend = match &weights {
+            SpeechWeights::Whisper(path) => {
+                #[cfg(feature = "vulkan")]
+                if !super::runtime::cpu_only()
+                    && let Ok(worker) = Worker::whisper(executable, path)
+                {
+                    return Ok(Self {
+                        weights,
+                        backend: Backend::WhisperGpu(worker),
+                    });
+                }
+                Self::cpu(path).map_err(|_| Failure::Model)?
+            }
+            SpeechWeights::GigaAm(path) => {
+                Backend::GigaAm(Box::new(GigaAm::load(executable, path)?))
+            }
+        };
+        Ok(Self { weights, backend })
     }
 
     pub fn recognize(
         &mut self,
         audio: Audio,
         dictionary: &Dictionary,
+        settings: RecognitionSettings,
     ) -> Result<Transcription, Failure> {
-        self.recognize_with_progress(audio, dictionary, RecognitionSettings::default(), &|_| {})
+        self.recognize_with_progress(audio, dictionary, settings, &|_| {})
     }
 
     pub(super) fn recognize_with_progress(
@@ -61,40 +68,47 @@ impl Whisper {
         if audio.sample_count() == 0 {
             return Ok("".into());
         }
-        let context = dictionary.terms().collect::<Vec<_>>().join(", ");
+        let context = || dictionary.terms().collect::<Vec<_>>().join(", ");
         match &mut self.backend {
             #[cfg(feature = "vulkan")]
-            Backend::Gpu(worker) => match worker.transcribe(&audio, context, settings, progress) {
-                Ok(text) => Ok(text),
-                Err(_) => {
-                    self.backend = Self::cpu(&self.path).map_err(|_| Failure::Model)?;
-                    self.recognize_with_progress(audio, dictionary, settings, progress)
+            Backend::WhisperGpu(worker) => {
+                match worker.transcribe(&audio, context(), settings, progress) {
+                    Ok(text) => Ok(text),
+                    Err(_) => {
+                        self.backend =
+                            Self::cpu(self.weights.path()).map_err(|_| Failure::Model)?;
+                        self.recognize_with_progress(audio, dictionary, settings, progress)
+                    }
                 }
-            },
-            Backend::Cpu(decoder) => decoder
+            }
+            Backend::WhisperCpu(decoder) => decoder
                 .create_state()
-                .and_then(|state| decoder.decode(state, audio, &context, settings, progress))
+                .and_then(|state| decoder.decode(state, audio, &context(), settings, progress))
                 .map_err(|_| Failure::Recognition),
+            Backend::GigaAm(model) => model.recognize(audio, settings.vad, progress),
         }
     }
 
     fn cpu(path: &str) -> Result<Backend, WhisperError> {
         let mut options = WhisperContextParameters::default();
         options.use_gpu(false);
-        Ok(Backend::Cpu(Decoder::new(WhisperContext::new_with_params(
-            path, options,
-        )?)))
+        Ok(Backend::WhisperCpu(Decoder::new(
+            WhisperContext::new_with_params(path, options)?,
+        )))
     }
 }
 
 pub(super) struct Decoder {
     model: WhisperContext,
-    vad: Option<WhisperVadContext>,
+    vad: VoiceDetector,
 }
 
 impl Decoder {
     pub(super) fn new(model: WhisperContext) -> Self {
-        Self { model, vad: None }
+        Self {
+            model,
+            vad: VoiceDetector::default(),
+        }
     }
 
     pub(super) fn create_state(&self) -> Result<whisper_rs::WhisperState, WhisperError> {
@@ -111,7 +125,7 @@ impl Decoder {
     ) -> Result<Transcription, WhisperError> {
         let samples = audio.samples();
         let samples = if settings.vad && !samples.is_empty() {
-            self.speech(&samples)
+            &samples[self.vad.range(&samples)]
         } else {
             &samples
         };
@@ -149,14 +163,21 @@ impl Decoder {
             ending_checked_separately: ending.is_some(),
         })
     }
+}
 
-    fn speech<'a>(&mut self, samples: &'a [f32]) -> &'a [f32] {
+#[derive(Default)]
+pub(super) struct VoiceDetector {
+    vad: Option<WhisperVadContext>,
+}
+
+impl VoiceDetector {
+    pub fn range(&mut self, samples: &[f32]) -> std::ops::Range<usize> {
         if self.vad.is_none() {
-            self.vad = super::whisper_models::vad_path()
+            self.vad = super::speech_models::vad_path()
                 .and_then(|path| WhisperVadContext::new(&path, Default::default()).ok());
         }
         let Some(vad) = &mut self.vad else {
-            return samples;
+            return 0..samples.len();
         };
         let mut params = WhisperVadParams::new();
         params.set_min_speech_duration(100);
@@ -164,17 +185,17 @@ impl Decoder {
         let Some(segments) =
             super::runtime::checked_whisper_call(|| vad.segments_from_samples(params, samples))
         else {
-            return samples;
+            return 0..samples.len();
         };
         // Сохраняем паузы между словами и временные метки для проверки окончания.
         let Some(start) = segments.get_segment_start_timestamp(0) else {
-            return &[];
+            return 0..0;
         };
         let end = segments
             .get_segment_end_timestamp(segments.num_segments() - 1)
             .unwrap();
         let to_sample = |cs: f32| (cs as usize * (Audio::RATE / 100)).min(samples.len());
-        &samples[to_sample(start)..to_sample(end)]
+        to_sample(start)..to_sample(end)
     }
 }
 
@@ -213,7 +234,7 @@ fn transcribe<F: Fn(u8) + Sync>(
     // В длинной диктовке Whisper может повторять предыдущие 30-секундные окна.
     // Без переноса контекста словарь применяется после правки.
     let tokens;
-    if samples.len() > Whisper::WINDOW_SAMPLES {
+    if samples.len() > Recognizer::WINDOW_SAMPLES {
         params.set_n_max_text_ctx(0);
     } else if !context.is_empty() {
         tokens = model.tokenize(context, context.len())?;

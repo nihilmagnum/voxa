@@ -1,7 +1,7 @@
-use super::{cloud, ollama, whisper_models};
+use super::{cloud, ollama, speech_models};
 use crate::application::{
     CloudError, CloudProvider, Download, DownloadTarget, Model, ModelCatalog, ModelError, ModelId,
-    ModelKind, ModelSettings, ModelStore,
+    ModelKind, ModelSettings, ModelStore, SpeechModel, SpeechWeights,
 };
 use async_channel::Sender;
 use futures_lite::future::BoxedLocal;
@@ -20,9 +20,7 @@ impl ModelStore for LocalModels {
             Ok(data) => {
                 let settings: ModelSettings =
                     serde_json::from_slice(&data).map_err(|_| ModelError::Settings)?;
-                if !whisper_models::valid_id(settings.selected(ModelKind::Whisper))
-                    || settings.selected(ModelKind::Editor).trim().is_empty()
-                {
+                if settings.editor().name().trim().is_empty() {
                     return Err(ModelError::Settings);
                 }
                 Ok(settings)
@@ -32,14 +30,14 @@ impl ModelStore for LocalModels {
         }
     }
 
-    fn whisper_path(&self, id: &str) -> Option<String> {
-        whisper_models::path(id)
+    fn speech_weights(&self, model: &SpeechModel) -> Option<SpeechWeights> {
+        speech_models::weights(model)
     }
 
     fn vad_download_size(&self) -> Option<u64> {
-        whisper_models::vad_path()
+        speech_models::vad_path()
             .is_none()
-            .then_some(whisper_models::SILERO_BYTES)
+            .then_some(speech_models::SILERO_BYTES)
     }
 
     fn save(&self, settings: &ModelSettings) -> Result<(), ModelError> {
@@ -51,7 +49,7 @@ impl ModelStore for LocalModels {
 
     fn list(&self, kind: ModelKind, preview: &dyn Fn(Vec<Model>)) -> ModelCatalog {
         match kind {
-            ModelKind::Whisper => whisper_models::list(preview),
+            ModelKind::Speech => speech_models::list(preview),
             ModelKind::Editor => ollama::list(preview),
         }
     }
@@ -87,9 +85,9 @@ impl ModelStore for LocalModels {
             Ok(())
         };
         match target {
-            DownloadTarget::Model(ModelId::Whisper(id)) => whisper_models::download(&id, progress),
+            DownloadTarget::Model(ModelId::Speech(id)) => speech_models::download(&id, progress),
             DownloadTarget::Model(ModelId::Editor(tag)) => ollama::pull(&tag, progress),
-            DownloadTarget::Vad => whisper_models::download_vad(progress),
+            DownloadTarget::Vad => speech_models::download_vad(progress),
         }
     }
 }

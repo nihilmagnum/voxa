@@ -1,5 +1,6 @@
 use super::{
     ApiBase, ApiKeys, CompatibleEditor, ConnectionError, KeyAccount, ServerKey, ServerModelId,
+    SpeechModel,
 };
 use crate::domain::{EditFailure, EditMode, EditSettings};
 use async_channel::{Receiver, Sender};
@@ -14,7 +15,6 @@ use std::{
 };
 
 pub const DEFAULT_EDITOR: &str = "qwen3.5:9b";
-const DEFAULT_WHISPER: &str = "large-v3";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -113,7 +113,8 @@ impl From<SavedEditSettings> for EditSettings {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ModelSettings {
-    whisper: String,
+    #[serde(alias = "whisper")]
+    speech: SpeechModel,
     #[serde(default)]
     recognition: RecognitionSettings,
     editor: Editor,
@@ -129,7 +130,7 @@ pub struct ModelSettings {
 impl Default for ModelSettings {
     fn default() -> Self {
         Self {
-            whisper: DEFAULT_WHISPER.into(),
+            speech: SpeechModel::default(),
             recognition: RecognitionSettings::default(),
             editor: DEFAULT_EDITOR.into(),
             inactive_server: None,
@@ -141,11 +142,8 @@ impl Default for ModelSettings {
 }
 
 impl ModelSettings {
-    pub fn selected(&self, kind: ModelKind) -> &str {
-        match kind {
-            ModelKind::Whisper => &self.whisper,
-            ModelKind::Editor => self.editor.name(),
-        }
+    pub fn speech(&self) -> &SpeechModel {
+        &self.speech
     }
 
     pub fn editor(&self) -> &Editor {
@@ -169,8 +167,11 @@ impl ModelSettings {
 
     pub fn local_selection(&self, kind: ModelKind) -> Option<&str> {
         match kind {
-            ModelKind::Editor if !matches!(self.editor, Editor::Ollama(_)) => None,
-            _ => Some(self.selected(kind)),
+            ModelKind::Speech => Some(self.speech.name()),
+            ModelKind::Editor if matches!(self.editor, Editor::Ollama(_)) => {
+                Some(self.editor.name())
+            }
+            ModelKind::Editor => None,
         }
     }
 
@@ -221,7 +222,7 @@ impl ModelSettings {
             return Err(ModelError::NotInstalled);
         }
         match &model.id {
-            ModelId::Whisper(name) => self.whisper.clone_from(name),
+            ModelId::Speech(model) => self.speech.clone_from(model),
             ModelId::Editor(tag) => self.change_editor(Editor::Ollama(tag.clone())),
         }
         Ok(())
@@ -237,21 +238,35 @@ pub enum Postprocessing {
     },
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum SpeechWeights {
+    Whisper(String),
+    GigaAm(String),
+}
+
+impl SpeechWeights {
+    pub fn path(&self) -> &str {
+        match self {
+            Self::Whisper(path) | Self::GigaAm(path) => path,
+        }
+    }
+}
+
 pub struct ProcessingPlan {
-    pub path: String,
+    pub weights: SpeechWeights,
     pub recognition: RecognitionSettings,
     pub postprocessing: Postprocessing,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ModelKind {
-    Whisper,
+    Speech,
     Editor,
 }
 
 #[derive(Clone)]
 pub enum ModelId {
-    Whisper(String),
+    Speech(SpeechModel),
     Editor(String),
 }
 
@@ -267,7 +282,7 @@ pub enum CatalogState {
     Updating,
     Ready,
     Cached,
-    InstalledOnly,
+    Unavailable,
     OllamaUnavailable,
 }
 
@@ -289,9 +304,13 @@ impl ModelCatalog {
 }
 
 impl Model {
+    pub fn id(&self) -> &ModelId {
+        &self.id
+    }
+
     pub fn name(&self) -> &str {
         match &self.id {
-            ModelId::Whisper(name) => name,
+            ModelId::Speech(model) => model.name(),
             ModelId::Editor(tag) => tag,
         }
     }
@@ -341,7 +360,7 @@ pub enum DownloadTarget {
 
 pub trait ModelStore: Send + Sync {
     fn load(&self) -> Result<ModelSettings, ModelError>;
-    fn whisper_path(&self, id: &str) -> Option<String>;
+    fn speech_weights(&self, model: &SpeechModel) -> Option<SpeechWeights>;
     fn vad_download_size(&self) -> Option<u64>;
     fn save(&self, settings: &ModelSettings) -> Result<(), ModelError>;
     fn list(&self, kind: ModelKind, preview: &dyn Fn(Vec<Model>)) -> ModelCatalog;
@@ -390,17 +409,22 @@ impl ModelService {
         self.settings.borrow().as_ref()?.server().cloned()
     }
 
-    pub fn whisper_path(&self) -> Option<String> {
-        self.whisper_override.clone().or_else(|| {
-            let settings = self.settings.borrow();
-            self.store
-                .whisper_path(settings.as_ref().map_or(DEFAULT_WHISPER, |s| &s.whisper))
-        })
+    pub fn speech_weights(&self) -> Option<SpeechWeights> {
+        self.whisper_override
+            .clone()
+            .map(SpeechWeights::Whisper)
+            .or_else(|| {
+                let settings = self.settings.borrow();
+                match settings.as_ref() {
+                    Some(settings) => self.store.speech_weights(settings.speech()),
+                    None => self.store.speech_weights(&SpeechModel::default()),
+                }
+            })
     }
 
     pub fn begin_dictation(&self) -> Option<ProcessingPlan> {
         self.revision.update(|n| n + 1);
-        let path = self.whisper_path()?;
+        let weights = self.speech_weights()?;
         let mut recognition = self.recognition();
         recognition.vad = recognition.vad && self.vad_download_size().is_none();
         let postprocessing = match self.settings() {
@@ -420,7 +444,7 @@ impl ModelService {
             },
         };
         Some(ProcessingPlan {
-            path,
+            weights,
             recognition,
             postprocessing,
         })
@@ -637,8 +661,11 @@ mod tests {
             self.initial.clone().ok_or(ModelError::Settings)
         }
 
-        fn whisper_path(&self, _: &str) -> Option<String> {
-            Some("/models/whisper.bin".into())
+        fn speech_weights(&self, model: &SpeechModel) -> Option<SpeechWeights> {
+            Some(match model {
+                SpeechModel::GigaAmV4 => SpeechWeights::GigaAm("gigaam.gguf".into()),
+                SpeechModel::Whisper(id) => SpeechWeights::Whisper(format!("{}.bin", id.as_str())),
+            })
         }
 
         fn vad_download_size(&self) -> Option<u64> {
@@ -715,6 +742,40 @@ mod tests {
                 Ok(())
             })
         }
+    }
+
+    #[test]
+    fn switching_recognizers_keeps_the_current_recording_and_whisper_preferences() {
+        let store = TestStore {
+            initial: Some(ModelSettings::default()),
+            ..Default::default()
+        };
+        let models = ModelService::open(store, TestKeys::default(), None);
+        let preferences = RecognitionSettings {
+            search: SearchMode::Beam,
+            vad: true,
+        };
+        models.set_recognition(preferences).unwrap();
+        let first = models.begin_dictation().unwrap();
+        let installed = |model| Model {
+            id: ModelId::Speech(model),
+            installed: true,
+            bytes: 42,
+            family_updated_at: None,
+        };
+        models.select(&installed(SpeechModel::GigaAmV4)).unwrap();
+        let saved = serde_json::to_string(&models.settings().unwrap()).unwrap();
+        let restored: ModelSettings = serde_json::from_str(&saved).unwrap();
+        assert_eq!(restored.speech(), &SpeechModel::GigaAmV4);
+        assert_eq!(first.weights, SpeechWeights::Whisper("large-v3.bin".into()));
+        assert_eq!(
+            models.begin_dictation().unwrap().weights,
+            SpeechWeights::GigaAm("gigaam.gguf".into())
+        );
+        models.select(&installed(SpeechModel::default())).unwrap();
+        let next = models.begin_dictation().unwrap();
+        assert_eq!(next.weights, first.weights);
+        assert_eq!(next.recognition, preferences);
     }
 
     #[test]
@@ -1026,7 +1087,7 @@ mod tests {
     fn only_installed_models_change_their_own_selection() {
         let mut settings = ModelSettings::default();
         let mut model = Model {
-            id: ModelId::Whisper("tiny".into()),
+            id: ModelId::Speech(SpeechModel::try_from("tiny".to_owned()).unwrap()),
             bytes: 42,
             installed: false,
             family_updated_at: None,
@@ -1035,10 +1096,10 @@ mod tests {
             settings.select(&model),
             Err(ModelError::NotInstalled)
         ));
-        assert_eq!(settings.whisper, DEFAULT_WHISPER);
+        assert_eq!(settings.speech, SpeechModel::default());
         model.installed = true;
         settings.select(&model).unwrap();
-        assert_eq!(settings.whisper, "tiny");
+        assert_eq!(settings.speech.name(), "tiny");
         assert_eq!(settings.editor.name(), DEFAULT_EDITOR);
     }
 }

@@ -6,7 +6,7 @@ use gtk::{glib, prelude::*};
 use std::rc::Rc;
 use voxa::application::{RecognitionSettings, SearchMode};
 
-pub(super) fn add(locale: &Locale, panel: &gtk::Box, service: &Rc<ModelService>) {
+pub(super) fn add(locale: &Locale, panel: &gtk::Box, service: &Rc<ModelService>) -> gtk::Box {
     let settings = service.recognition();
     let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
     card.add_css_class("surface");
@@ -21,9 +21,12 @@ pub(super) fn add(locale: &Locale, panel: &gtk::Box, service: &Rc<ModelService>)
     panel.append(&error);
     let error = locale.dynamic(error, "label");
 
-    add_search(locale, &card, service, settings.search, &error);
-    card.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    let search = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    add_search(locale, &search, service, settings.search, &error);
+    search.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    card.append(&search);
     add_vad(locale, &card, service, settings.vad, error);
+    search
 }
 
 fn add_search(

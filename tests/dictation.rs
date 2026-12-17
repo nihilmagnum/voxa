@@ -1,12 +1,13 @@
 use voxa::{
     application::{
-        DEFAULT_EDITOR, Failure, Postprocessing, Transcription, parse_dictionary, process_recording,
+        DEFAULT_EDITOR, Failure, ModelStore, Postprocessing, SpeechModel, SpeechWeights,
+        Transcription, parse_dictionary, process_recording,
     },
     domain::{
         Action, Capture, Dictation, Dictionary, EditFailure, EditMode, EditSettings, ResultText,
         Shortcut,
     },
-    infrastructure::{self, Audio, Whisper, revise},
+    infrastructure::{self, Audio, LocalModels, Recognizer, revise},
 };
 
 fn start() -> Result<Capture<(), u32>, Failure> {
@@ -253,14 +254,14 @@ fn local_voice_to_text() {
     infrastructure::initialize_process();
     infrastructure::disable_crash_dumps();
     let audio = std::fs::read(std::env::var("VOXA_AUDIO").unwrap()).unwrap();
-    let mut recognizer = Whisper::load(
-        std::env::var("VOXA_MODEL").unwrap(),
+    let mut recognizer = Recognizer::load(
+        SpeechWeights::Whisper(std::env::var("VOXA_MODEL").unwrap()),
         env!("CARGO_BIN_EXE_voxa"),
     )
     .unwrap();
     let result = process_recording(
         &Dictionary::default(),
-        |dictionary| recognizer.recognize(Audio::from_pcm(audio), dictionary),
+        |dictionary| recognizer.recognize(Audio::from_pcm(audio), dictionary, Default::default()),
         &Postprocessing::Enabled {
             editor: DEFAULT_EDITOR.into(),
             editing: EditSettings::default(),
@@ -269,6 +270,28 @@ fn local_voice_to_text() {
     )
     .unwrap();
     assert!(result.text().to_lowercase().contains("привет"));
+}
+
+#[test]
+#[ignore = "requires installed GigaAM v4 weights and a 16 kHz mono float32 greeting"]
+fn gigaam_keeps_recognizing_after_a_short_click() {
+    let weights = LocalModels.speech_weights(&SpeechModel::GigaAmV4).unwrap();
+    let mut model = Recognizer::load(weights, env!("CARGO_BIN_EXE_voxa")).unwrap();
+    let mut recognize = |pcm| {
+        model
+            .recognize(
+                Audio::from_pcm(pcm),
+                &Dictionary::default(),
+                Default::default(),
+            )
+            .unwrap()
+            .text
+    };
+    let mut click = vec![0.0_f32; Audio::RATE];
+    click[100..419].fill(0.001);
+    assert!(recognize(click.into_iter().flat_map(f32::to_le_bytes).collect()).is_empty());
+    let greeting = std::fs::read(std::env::var("VOXA_AUDIO").unwrap()).unwrap();
+    assert!(recognize(greeting).to_lowercase().contains("привет"));
 }
 
 #[test]
