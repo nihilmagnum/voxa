@@ -275,6 +275,7 @@ impl ServerPage {
                         CloudError::Keyring => text::KEYRING_FAILED,
                         CloudError::Limit => text::API_LIMIT,
                         CloudError::Access => text::CUSTOM_ACCESS,
+                        CloudError::NoModels => text::CUSTOM_NO_MODELS,
                         _ => text::MANUAL_MODEL,
                     });
                 }

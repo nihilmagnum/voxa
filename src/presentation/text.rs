@@ -333,6 +333,10 @@ pub const CUSTOM_HINT: Text = tr(
     "Загрузите список моделей или введите ID вручную.",
     "Load the model list or enter an ID manually.",
 );
+pub const CUSTOM_NO_MODELS: Text = tr(
+    "Сервер не вернул ни одной модели. Можно ввести ID вручную.",
+    "The server returned no models. You can enter a model ID manually.",
+);
 pub const MANUAL_MODEL: Text = tr(
     "Список недоступен. Проверьте адрес или введите ID модели вручную.",
     "List unavailable. Check the URL or enter the model ID manually.",
