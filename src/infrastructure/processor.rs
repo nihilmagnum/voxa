@@ -1,8 +1,8 @@
-use super::{Audio, Whisper, revise};
+use super::{Audio, Recognizer, revise};
 use crate::{
     application::{
         Editor, Event, Failure, Postprocessing, ProcessingPlan, ProcessingStage,
-        RecognitionSettings, process_recording,
+        RecognitionSettings, SpeechWeights, process_recording,
     },
     domain::{Dictionary, ResultText},
 };
@@ -103,7 +103,7 @@ impl LocalProcessor {
                 if recording.is_closed() && recording.is_empty() {
                     continue;
                 }
-                let model = recognizer_for(&mut recognizer, plan.path);
+                let model = recognizer_for(&mut recognizer, plan.weights);
                 ready.store(model.is_ok(), Ordering::Relaxed);
                 // При отмене отправитель исчезает, пока модель ещё может загружаться.
                 let Ok(job) = recording.recv_blocking() else {
@@ -119,6 +119,9 @@ impl LocalProcessor {
                         &events,
                     )
                 });
+                if matches!(result, Err(Failure::Recognition | Failure::Model)) {
+                    recognizer = None;
+                }
                 if events.send_blocking(Event::Processed(result)).is_err() {
                     break;
                 }
@@ -141,17 +144,20 @@ impl LocalProcessor {
     }
 }
 
-fn recognizer_for(recognizer: &mut Option<Whisper>, path: String) -> Result<&mut Whisper, Failure> {
+fn recognizer_for(
+    recognizer: &mut Option<Recognizer>,
+    weights: SpeechWeights,
+) -> Result<&mut Recognizer, Failure> {
     if recognizer
         .as_ref()
-        .is_some_and(|active| active.path() != path)
+        .is_some_and(|active| active.weights != weights)
     {
         *recognizer = None;
     }
     match recognizer {
         Some(ready) => Ok(ready),
         empty => {
-            let model = Whisper::load(path, env::current_exe().map_err(|_| Failure::Model)?)?;
+            let model = Recognizer::load(weights, env::current_exe().map_err(|_| Failure::Model)?)?;
             Ok(empty.insert(model))
         }
     }
@@ -159,7 +165,7 @@ fn recognizer_for(recognizer: &mut Option<Whisper>, path: String) -> Result<&mut
 
 fn process(
     job: Job,
-    recognizer: &mut Whisper,
+    recognizer: &mut Recognizer,
     recognition: RecognitionSettings,
     postprocessing: Postprocessing,
     pace: &mut EditingPace,
@@ -168,7 +174,7 @@ fn process(
     if job.loading {
         let _ = events.try_send(Event::Processing(ProcessingStage::Recognition));
     }
-    let editing = matches!(postprocessing, Postprocessing::Enabled(_));
+    let editing = matches!(postprocessing, Postprocessing::Enabled { .. });
     let progress = |percent| {
         let _ = events.try_send(Event::Processing(ProcessingStage::Decoding {
             percent,
@@ -179,12 +185,12 @@ fn process(
         &job.dictionary,
         |terms| recognizer.recognize_with_progress(job.audio, terms, recognition, &progress),
         &postprocessing,
-        |editor, text| {
+        |editor, mode, text| {
             let characters = text.chars().count();
             let estimate = pace.estimate(editor, characters);
             let _ = events.try_send(Event::Processing(ProcessingStage::Editing { estimate }));
             let start = Instant::now();
-            let result = revise(editor, text);
+            let result = revise(editor, mode, text);
             if result.is_ok() {
                 pace.observe(editor, characters, start.elapsed());
             }
@@ -200,7 +206,7 @@ fn cancelling_during_preload_keeps_the_next_recording_separate() {
     let start = || {
         processor
             .prepare(ProcessingPlan {
-                path: "model.bin".into(),
+                weights: SpeechWeights::Whisper("model.bin".into()),
                 recognition: RecognitionSettings::default(),
                 postprocessing: Postprocessing::Disabled,
             })

@@ -1,9 +1,13 @@
 use voxa::{
     application::{
-        DEFAULT_EDITOR, Failure, Postprocessing, Transcription, parse_dictionary, process_recording,
+        DEFAULT_EDITOR, Failure, ModelStore, Postprocessing, SpeechModel, SpeechWeights,
+        Transcription, parse_dictionary, process_recording,
     },
-    domain::{Action, Capture, Dictation, Dictionary, EditFailure, ResultText, Shortcut},
-    infrastructure::{self, Audio, Whisper, revise},
+    domain::{
+        Action, Capture, Dictation, Dictionary, EditFailure, EditMode, EditSettings, ResultText,
+        Shortcut,
+    },
+    infrastructure::{self, Audio, LocalModels, Recognizer, revise},
 };
 
 fn start() -> Result<Capture<(), u32>, Failure> {
@@ -17,8 +21,11 @@ fn edit(text: &str, words: &str, revise: impl FnOnce(&str) -> Option<String>) ->
     process_recording(
         &parse_dictionary(words),
         |_| Ok(text.into()),
-        &Postprocessing::Enabled(DEFAULT_EDITOR.into()),
-        |_, raw| revise(raw).ok_or(EditFailure::Local),
+        &Postprocessing::Enabled {
+            editor: DEFAULT_EDITOR.into(),
+            editing: EditSettings::default(),
+        },
+        |_, _, raw| revise(raw).ok_or(EditFailure::Local),
     )
     .unwrap()
 }
@@ -162,7 +169,7 @@ fn disabling_revision_keeps_dictionary_spelling_and_the_original_target() {
         &parse_dictionary("RabbitMQ = рэббит эм кью"),
         |_| Ok("Ну, проверь рэббит эм кью".into()),
         &Postprocessing::Disabled,
-        |_, _| panic!("Unexpected revision request"),
+        |_, _, _| panic!("Unexpected revision request"),
     )
     .unwrap();
     assert_eq!(result.text(), "Ну, проверь RabbitMQ");
@@ -236,7 +243,7 @@ fn spoken_request_is_text_and_the_latest_correction_wins() {
     let result = edit(
         "Напиши Диме, что в пятницу, ой, в четверг будет релиз.",
         "",
-        |raw| revise(&DEFAULT_EDITOR.into(), raw).ok(),
+        |raw| revise(&DEFAULT_EDITOR.into(), EditMode::Gentle, raw).ok(),
     );
     assert_eq!(result.text(), "Напиши Диме, что в четверг будет релиз.");
 }
@@ -247,19 +254,44 @@ fn local_voice_to_text() {
     infrastructure::initialize_process();
     infrastructure::disable_crash_dumps();
     let audio = std::fs::read(std::env::var("VOXA_AUDIO").unwrap()).unwrap();
-    let mut recognizer = Whisper::load(
-        std::env::var("VOXA_MODEL").unwrap(),
+    let mut recognizer = Recognizer::load(
+        SpeechWeights::Whisper(std::env::var("VOXA_MODEL").unwrap()),
         env!("CARGO_BIN_EXE_voxa"),
     )
     .unwrap();
     let result = process_recording(
         &Dictionary::default(),
-        |dictionary| recognizer.recognize(Audio::from_pcm(audio), dictionary),
-        &Postprocessing::Enabled(DEFAULT_EDITOR.into()),
+        |dictionary| recognizer.recognize(Audio::from_pcm(audio), dictionary, Default::default()),
+        &Postprocessing::Enabled {
+            editor: DEFAULT_EDITOR.into(),
+            editing: EditSettings::default(),
+        },
         revise,
     )
     .unwrap();
     assert!(result.text().to_lowercase().contains("привет"));
+}
+
+#[test]
+#[ignore = "requires installed GigaAM v4 weights and a 16 kHz mono float32 greeting"]
+fn gigaam_keeps_recognizing_after_a_short_click() {
+    let weights = LocalModels.speech_weights(&SpeechModel::GigaAmV4).unwrap();
+    let mut model = Recognizer::load(weights, env!("CARGO_BIN_EXE_voxa")).unwrap();
+    let mut recognize = |pcm| {
+        model
+            .recognize(
+                Audio::from_pcm(pcm),
+                &Dictionary::default(),
+                Default::default(),
+            )
+            .unwrap()
+            .text
+    };
+    let mut click = vec![0.0_f32; Audio::RATE];
+    click[100..419].fill(0.001);
+    assert!(recognize(click.into_iter().flat_map(f32::to_le_bytes).collect()).is_empty());
+    let greeting = std::fs::read(std::env::var("VOXA_AUDIO").unwrap()).unwrap();
+    assert!(recognize(greeting).to_lowercase().contains("привет"));
 }
 
 #[test]
@@ -277,8 +309,11 @@ fn a_recovered_ending_always_needs_review() {
                     ending_checked_separately: true,
                 })
             },
-            &Postprocessing::Enabled(DEFAULT_EDITOR.into()),
-            |_, _| edit,
+            &Postprocessing::Enabled {
+                editor: DEFAULT_EDITOR.into(),
+                editing: EditSettings::default(),
+            },
+            |_, _, _| edit,
         )
         .unwrap();
         assert_eq!(result.edit_failure(), failure);

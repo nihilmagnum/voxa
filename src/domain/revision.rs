@@ -1,3 +1,5 @@
+mod concise;
+
 use super::Dictionary;
 use regex::Regex;
 use std::sync::LazyLock;
@@ -5,9 +7,43 @@ use std::sync::LazyLock;
 pub(crate) const CORRECTIONS: &[&[&str]] = &[&["ой"], &["точнее"], &["sorry"], &["i", "mean"]];
 pub(crate) const FILLERS: &[&str] = &["ну", "э", "эм", "ээ", "um", "uh"];
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EditMode {
+    #[default]
+    Gentle,
+    Concise,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EditSettings {
+    mode: EditMode,
+    validate: bool,
+}
+
+impl EditSettings {
+    pub fn new(mode: EditMode, validate: bool) -> Self {
+        Self { mode, validate }
+    }
+
+    pub fn mode(&self) -> EditMode {
+        self.mode
+    }
+
+    pub fn validation_enabled(&self) -> bool {
+        self.validate
+    }
+}
+
+impl Default for EditSettings {
+    fn default() -> Self {
+        Self::new(EditMode::default(), true)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditFailure {
     Local,
+    EmptyResponse,
     Rejected,
     Cloud,
     CloudAccess,
@@ -36,25 +72,25 @@ impl ResultText {
         Self::new(dictionary.apply(raw))
     }
 
-    fn after_edit_failure(original: String, failure: EditFailure) -> Self {
-        Self {
-            edit_failure: Some(failure),
-            ..Self::new(original)
-        }
-    }
-
     pub fn prepare(
         raw: String,
         edited: Result<String, EditFailure>,
         dictionary: &Dictionary,
+        editing: EditSettings,
     ) -> Self {
-        let original = dictionary.apply(&raw);
+        let original = || Self::without_revision(&raw, dictionary);
         let candidate = match edited {
+            Ok(text) if text.trim().is_empty() => {
+                return original().with_edit_failure(EditFailure::EmptyResponse);
+            }
             Ok(text) => dictionary.apply(&text),
-            Err(failure) => return Self::after_edit_failure(original, failure),
+            Err(failure) => return original().with_edit_failure(failure),
         };
-        if !preserves_words(&original, &candidate) {
-            return Self::after_edit_failure(original, EditFailure::Rejected);
+        if editing.validate {
+            let original = original();
+            if !editing.mode.accepts(original.text(), &candidate) {
+                return original.with_edit_failure(EditFailure::Rejected);
+            }
         }
         Self::new(candidate)
     }
@@ -73,6 +109,11 @@ impl ResultText {
 
     pub fn may_insert(&self) -> bool {
         !self.needs_ending_review && self.edit_failure != Some(EditFailure::Settings)
+    }
+
+    pub(crate) fn with_edit_failure(mut self, failure: EditFailure) -> Self {
+        self.edit_failure = Some(failure);
+        self
     }
 
     pub(crate) fn require_ending_review(mut self) -> Self {
@@ -94,6 +135,31 @@ impl Token<'_> {
 
     fn plain_word(&self) -> bool {
         self.literal.chars().all(char::is_alphabetic)
+    }
+
+    fn match_prefix(&self, source: &[Token]) -> Option<usize> {
+        if source.first()?.matches_spelling(&self.key) {
+            return Some(1);
+        }
+        if !self.key.contains('-') || !russian_word(&self.key) {
+            return None;
+        }
+        let mut count = 0;
+        for part in self.key.split('-') {
+            if !source.get(count)?.matches_spelling(part) {
+                return None;
+            }
+            count += 1;
+        }
+        Some(count)
+    }
+
+    fn matches_spelling(&self, spelling: &str) -> bool {
+        self.key == spelling
+            || (self.key.contains('ё') || spelling.contains('ё'))
+                && russian_word(&self.key)
+                && !self.protected()
+                && self.key.replace('ё', "е") == spelling.replace('ё', "е")
     }
 
     fn can_replace(&self, old: &Token, previous: Option<&Token>) -> bool {
@@ -171,6 +237,14 @@ impl Token<'_> {
     }
 }
 
+fn russian_word(word: &str) -> bool {
+    word.starts_with(is_russian_letter) && word.chars().all(|c| c == '-' || is_russian_letter(c))
+}
+
+fn is_russian_letter(c: char) -> bool {
+    matches!(c, 'а'..='я' | 'ё' | 'А'..='Я' | 'Ё')
+}
+
 fn tokens(text: &str) -> Vec<Token<'_>> {
     static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\d+(?:[.,:/]\d+)*|/?[\p{L}_][\w'’]*(?:[./-][\w-]+)*|[!<>=+*/&|%-]+|[^\s.,…?;:«»„“”"]"#).unwrap()
@@ -179,11 +253,21 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
     let mut end = 0;
     for hit in TOKEN.find_iter(text) {
         let literal = hit.as_str();
+        let before = &text[..hit.start()];
+        let after = &text[hit.end()..];
+        if matches!(literal, "—" | "–")
+            && before.ends_with(char::is_whitespace)
+            && after.starts_with(char::is_whitespace)
+            && before.trim_end().ends_with(is_russian_letter)
+            && after.trim_start().starts_with(is_russian_letter)
+        {
+            continue;
+        }
         let pause_before = !text[end..hit.start()].trim().is_empty();
         end = hit.end();
         if literal == "!"
-            && !text[..hit.start()].ends_with(char::is_whitespace)
-            && (text[end..].is_empty() || text[end..].starts_with(char::is_whitespace))
+            && !before.ends_with(char::is_whitespace)
+            && (after.is_empty() || after.starts_with(char::is_whitespace))
         {
             continue;
         }
@@ -205,28 +289,33 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
     tokens
 }
 
-fn preserves_words(original: &str, edited: &str) -> bool {
-    let source = tokens(original);
-    let result = tokens(edited);
-    if result.is_empty() {
-        return false;
+impl EditMode {
+    fn accepts(self, original: &str, edited: &str) -> bool {
+        let result = tokens(edited);
+        if result.is_empty() {
+            return false;
+        }
+        let source = tokens(original);
+        preserves_words(&source, &result)
+            || self == Self::Concise && concise::accepts(source, &result)
     }
+}
+
+fn preserves_words(source: &[Token], result: &[Token]) -> bool {
     let mut matched = 0;
-    for word in &result {
-        let Some(gap) = source[matched..]
-            .iter()
-            .position(|input| input.key == word.key)
+    for word in result {
+        let Some(span) = (matched..source.len())
+            .find_map(|i| word.match_prefix(&source[i..]).map(|len| i..i + len))
         else {
             return false;
         };
-        let next = matched + gap;
-        let skipped = &source[matched..next];
+        let skipped = &source[matched..span.start];
         if !is_disfluency(&source[..matched], skipped)
-            && !is_correction(&source[..matched], skipped, &source[next..])
+            && !is_correction(&source[..matched], skipped, &source[span.start..])
         {
             return false;
         }
-        matched = next + 1;
+        matched = span.end;
     }
     is_disfluency(&source[..matched], &source[matched..])
 }
@@ -248,14 +337,18 @@ fn repeats_suffix<'a>(
         .all(|word| word.plain_word() && previous.next().is_some_and(|prev| prev.key == word.key))
 }
 
+fn correction_marker(words: &[Token], marker: &[&str]) -> Option<usize> {
+    words.windows(marker.len()).position(|words| {
+        words
+            .iter()
+            .map(|word| word.key.as_str())
+            .eq(marker.iter().copied())
+    })
+}
+
 fn is_correction(before: &[Token], skipped: &[Token], replacement: &[Token]) -> bool {
     for marker in CORRECTIONS {
-        let Some(position) = skipped.windows(marker.len()).position(|words| {
-            words
-                .iter()
-                .map(|word| word.key.as_str())
-                .eq(marker.iter().copied())
-        }) else {
+        let Some(position) = correction_marker(skipped, marker) else {
             continue;
         };
         let old = &skipped[..position];

@@ -13,8 +13,9 @@ use std::{
 };
 use voxa::application::{
     CatalogState, CloudProvider, Download, DownloadTarget, Editor, Model, ModelCatalog, ModelError,
-    ModelKind, ModelService,
+    ModelId, ModelKind, ModelService, SpeechModel,
 };
+use voxa::domain::{EditMode, EditSettings};
 
 pub fn add_page(
     locale: &Locale,
@@ -59,7 +60,9 @@ pub fn add_page(
     toggle.append(&enabled);
     editors.append(&toggle);
 
+    let search_mode = recognition::add(locale, &speech, &service);
     let summary = Summary {
+        search_mode,
         service,
         label: locale.dynamic(page.summary, "label"),
         title: locale.dynamic(title, "label"),
@@ -71,6 +74,8 @@ pub fn add_page(
     disabled.set_xalign(0.);
     disabled.add_css_class("caption");
     editors.append(&disabled);
+    let editing = editing_options(locale, &summary, settings.editing);
+    editors.append(&editing);
     let providers = gtk::Stack::new();
     let choices = gtk::StackSwitcher::builder().stack(&providers).build();
     choices.add_css_class("segments");
@@ -78,8 +83,7 @@ pub fn add_page(
     editors.append(&providers);
     let local = gtk::Box::new(gtk::Orientation::Vertical, 10);
     providers.add_titled(&local, Some("Ollama"), "Ollama");
-    recognition::add(locale, &speech, &summary.service);
-    let whisper = ModelList::new(locale, ModelKind::Whisper, &speech, &summary);
+    let recognizers = ModelList::new(locale, ModelKind::Speech, &speech, &summary);
     let ollama = ModelList::new(locale, ModelKind::Editor, &local, &summary);
     for provider in CloudProvider::ALL {
         cloud::add_provider(locale, &providers, provider, &summary);
@@ -115,21 +119,136 @@ pub fn add_page(
         .sync_create()
         .invert_boolean()
         .build();
-    enabled
-        .bind_property("active", &choices, "visible")
-        .sync_create()
-        .build();
-    enabled
-        .bind_property("active", &providers, "visible")
-        .sync_create()
-        .build();
-    speech.connect_map(move |_| whisper.refresh());
+    for control in [
+        editing.upcast_ref::<gtk::Widget>(),
+        choices.upcast_ref(),
+        providers.upcast_ref(),
+    ] {
+        enabled
+            .bind_property("active", control, "visible")
+            .sync_create()
+            .build();
+    }
+    speech.connect_map(move |_| recognizers.refresh());
     local.connect_map(move |_| ollama.refresh());
     page.open
 }
 
+fn editing_options(locale: &Locale, summary: &Summary, settings: EditSettings) -> gtk::Box {
+    let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    card.add_css_class("surface");
+    let mode_summary = summary.clone();
+    card.append(&mode_row(
+        locale,
+        text::EDIT_MODE,
+        text::EDIT_MODE_HINT,
+        [EditMode::Gentle, EditMode::Concise],
+        settings.mode(),
+        move |mode| {
+            if mode_summary.service.set_edit_mode(mode).is_err() {
+                mode_summary.title.set(text::MODEL_SAVE_FAILED);
+                return false;
+            }
+            mode_summary.update();
+            true
+        },
+    ));
+    card.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    let validate = gtk::Switch::builder()
+        .active(settings.validation_enabled())
+        .build();
+    validate.add_css_class("revision");
+    let summary = summary.clone();
+    validate.connect_state_set(move |switch, enabled| {
+        if switch.state() == enabled {
+            return glib::Propagation::Proceed;
+        }
+        if summary.service.set_edit_validation(enabled).is_err() {
+            switch.set_active(switch.state());
+            summary.title.set(text::MODEL_SAVE_FAILED);
+            return glib::Propagation::Stop;
+        }
+        summary.update();
+        glib::Propagation::Proceed
+    });
+    card.append(&row(
+        locale,
+        text::VALIDATE_EDITS,
+        &locale.label(text::VALIDATE_EDITS_HINT),
+        &validate,
+    ));
+    card
+}
+
+fn mode_row<T: Copy + Eq + Into<Text> + 'static>(
+    locale: &Locale,
+    title: Text,
+    hint: Text,
+    options: [T; 2],
+    selected: T,
+    save: impl Fn(T) -> bool + 'static,
+) -> gtk::Box {
+    let choices = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    choices.add_css_class("linked");
+    choices.add_css_class("segments");
+    let [first, second] = options;
+    let [left, right] = options.map(|mode| {
+        let button = gtk::ToggleButton::new();
+        locale.bind(&button, "label", mode.into());
+        choices.append(&button);
+        button
+    });
+    right.set_group(Some(&left));
+    left.set_active(selected == first);
+    right.set_active(selected == second);
+    let save = Rc::new(save);
+    let restoring = Rc::new(Cell::new(false));
+    for (mode, button, other) in [(first, &left, &right), (second, &right, &left)] {
+        let save = save.clone();
+        let restoring = restoring.clone();
+        let other = other.downgrade();
+        button.connect_toggled(move |button| {
+            if button.is_active()
+                && !restoring.get()
+                && !save(mode)
+                && let Some(previous) = other.upgrade()
+            {
+                restoring.set(true);
+                previous.set_active(true);
+                restoring.set(false);
+            }
+        });
+    }
+    row(locale, title, &locale.label(hint), &choices)
+}
+
+fn row(
+    locale: &Locale,
+    title: Text,
+    hint: &gtk::Label,
+    control: &impl IsA<gtk::Widget>,
+) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    row.add_css_class("option-row");
+    let labels = gtk::Box::new(gtk::Orientation::Vertical, 3);
+    labels.set_hexpand(true);
+    let title = locale.label(title);
+    title.set_xalign(0.);
+    title.set_mnemonic_widget(Some(control));
+    labels.append(&title);
+    hint.set_xalign(0.);
+    hint.set_wrap(true);
+    hint.add_css_class("caption");
+    labels.append(hint);
+    row.append(&labels);
+    control.set_valign(gtk::Align::Center);
+    row.append(control);
+    row
+}
+
 #[derive(Clone)]
 struct Summary {
+    search_mode: gtk::Box,
     service: Rc<ModelService>,
     label: Localized<gtk::Label>,
     title: Localized<gtk::Label>,
@@ -142,12 +261,16 @@ impl Summary {
         let Some(settings) = self.service.settings() else {
             return;
         };
-        let whisper = if self.service.whisper_override.is_some() {
+        let selected = settings.speech();
+        self.search_mode.set_visible(
+            self.service.whisper_override.is_some() || matches!(selected, SpeechModel::Whisper(_)),
+        );
+        let speech = if self.service.whisper_override.is_some() {
             Text::plain("VOXA_MODEL".to_owned())
-        } else if self.service.whisper_path().is_some() {
-            Text::plain(display_name(settings.selected(ModelKind::Whisper)))
+        } else if self.service.speech_weights().is_some() {
+            Text::plain(speech_name(selected))
         } else {
-            text::CHOOSE_WHISPER
+            text::CHOOSE_SPEECH
         };
         let provider = provider_tab(settings.editor());
         let (source, name) = match settings.editor() {
@@ -158,7 +281,7 @@ impl Summary {
             }
         };
         self.title
-            .set(text::GENTLE_EDIT.map(|label| format!("{label} · {source} · {name}")));
+            .set(text::EDIT_TEXT.map(|label| format!("{label} · {source} · {name}")));
         let enabled = settings.enabled_editor().is_some();
         self.enabled.set_active(enabled);
         self.location
@@ -171,7 +294,7 @@ impl Summary {
         } else {
             text::NO_EDITING
         };
-        self.label.set(text::model_summary(whisper, editor));
+        self.label.set(text::model_summary(speech, editor));
     }
 }
 
@@ -271,7 +394,7 @@ impl ModelList {
     }
 
     fn enabled(&self) -> bool {
-        self.kind == ModelKind::Whisper
+        self.kind == ModelKind::Speech
             || self
                 .summary
                 .service
@@ -288,7 +411,7 @@ impl ModelList {
         }
         self.rows.set_sensitive(false);
         self.notice.widget.remove_css_class("warning");
-        if self.kind == ModelKind::Whisper
+        if self.kind == ModelKind::Speech
             && let Some(path) = &self.summary.service.whisper_override
         {
             self.notice.set(text::whisper_override(path));
@@ -338,11 +461,12 @@ impl ModelList {
             CatalogState::OllamaUnavailable => text::OLLAMA_ERROR,
             CatalogState::Updating => text::UPDATING,
             CatalogState::Cached => text::CACHED,
-            CatalogState::InstalledOnly if catalog.models.is_empty() => text::CATALOG_EMPTY,
-            CatalogState::InstalledOnly => text::INSTALLED_ONLY,
+            CatalogState::Unavailable if self.kind == ModelKind::Speech => text::WHISPER_OFFLINE,
+            CatalogState::Unavailable if catalog.models.is_empty() => text::CATALOG_EMPTY,
+            CatalogState::Unavailable => text::INSTALLED_ONLY,
             CatalogState::Ready => match (self.kind, available) {
-                (ModelKind::Whisper, true) => text::WHISPER_READY,
-                (ModelKind::Whisper, false) => text::WHISPER_MISSING,
+                (ModelKind::Speech, true) => text::SPEECH_READY,
+                (ModelKind::Speech, false) => text::SPEECH_MISSING,
                 (ModelKind::Editor, true) => text::EDITOR_READY,
                 (ModelKind::Editor, false) if selected.is_none() => text::CHOOSE_LOCAL,
                 (ModelKind::Editor, false) => text::EDITOR_MISSING,
@@ -375,7 +499,7 @@ impl ModelList {
         let matches = models.iter().filter(|model| {
             query.is_empty()
                 || model.name().to_lowercase().contains(&query)
-                || display_name(model.name()).to_lowercase().contains(&query)
+                || model_name(model).to_lowercase().contains(&query)
         });
         render_models(&self.locale, &self.rows, matches, |model| {
             self.add_row(model.clone(), selected);
@@ -395,7 +519,7 @@ impl ModelList {
             &self.locale,
             &self.rows,
             model.name(),
-            &display_name(model.name()),
+            &model_name(&model),
             Some(&size),
             model.is_selected(selected),
             command,
@@ -429,7 +553,7 @@ impl ModelList {
         self.search.set_sensitive(false);
         self.cancel.set_visible(true);
         self.notice.widget.remove_css_class("warning");
-        let name = display_name(model.name());
+        let name = model_name(model);
         let updates = self.summary.service.download(model.download_target());
         let cancel = updates.clone();
         let handler = self.cancel.connect_clicked(move |_| {
@@ -543,6 +667,20 @@ fn model_row(
     row.append(&action);
     rows.append(&row);
     (!selected).then_some(action)
+}
+
+fn model_name(model: &Model) -> String {
+    match model.id() {
+        ModelId::Speech(speech) => speech_name(speech),
+        ModelId::Editor(tag) => display_name(tag),
+    }
+}
+
+fn speech_name(model: &SpeechModel) -> String {
+    match model {
+        SpeechModel::GigaAmV4 => "GigaAM v4 RNN-T".into(),
+        SpeechModel::Whisper(id) => format!("Whisper {}", display_name(id.as_str())),
+    }
 }
 
 fn display_name(id: &str) -> String {

@@ -44,7 +44,6 @@ fn edited_text(result: Option<String>) -> Result<String, CloudError> {
     result
         .as_deref()
         .map(str::trim)
-        .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .ok_or(CloudError::Unavailable)
 }

@@ -1,11 +1,10 @@
-use super::Audio;
+use super::{Audio, worker::Worker};
 use crate::application::{RecognitionSettings, Transcription};
 use serde::{Deserialize, Serialize};
 use std::{
     env,
-    ffi::OsStr,
-    io::{self, BufRead, BufReader, Read, Write},
-    process::{self, Child, ChildStdout, Command, Stdio},
+    io::{self, BufRead, Read, Write},
+    process::{self, Command},
 };
 use whisper_rs::{WhisperContext, WhisperContextParameters};
 
@@ -30,28 +29,9 @@ impl Reply {
     }
 }
 
-// Ошибки выделения памяти Vulkan могут завершить процесс внутри ggml.
-// До ответа рабочего процесса исходная запись остаётся у вызывающей стороны.
-pub(crate) struct Worker {
-    child: Child,
-    replies: BufReader<ChildStdout>,
-}
-
 impl Worker {
-    pub fn start(executable: impl AsRef<OsStr>, path: &str) -> io::Result<Self> {
-        let mut child = Command::new(executable)
-            .args([WORKER, path])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
-        let replies = BufReader::new(child.stdout.take().unwrap());
-        let mut worker = Self { child, replies };
-        let mut ready = String::new();
-        worker.replies.read_line(&mut ready)?;
-        if ready != "ready\n" {
-            return Err(io::Error::other("GPU unavailable"));
-        }
-        Ok(worker)
+    pub fn whisper(executable: &std::path::Path, path: &str) -> io::Result<Self> {
+        Self::start(Command::new(executable).arg(WORKER).arg(path))
     }
 
     pub fn transcribe(
@@ -61,29 +41,18 @@ impl Worker {
         settings: RecognitionSettings,
         progress: &impl Fn(u8),
     ) -> io::Result<Transcription> {
-        let input = self.child.stdin.as_mut().unwrap();
         let header = Request {
             audio_bytes: audio.bytes().len(),
             context,
             settings,
         };
-        writeln!(input, "{}", serde_json::to_string(&header)?)?;
-        input.write_all(audio.bytes())?;
-        let mut reply = String::new();
+        self.send(&header, audio.bytes())?;
         loop {
-            self.replies.read_line(&mut reply)?;
-            match serde_json::from_str(&reply)? {
+            match self.receive()? {
                 Reply::Progress(percent) => progress(percent),
                 Reply::Done(text) => return Ok(text),
             }
-            reply.clear();
         }
-    }
-}
-
-impl Drop for Worker {
-    fn drop(&mut self) {
-        super::child::terminate(&mut self.child);
     }
 }
 

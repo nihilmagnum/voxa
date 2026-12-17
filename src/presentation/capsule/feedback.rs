@@ -25,6 +25,7 @@ impl Feedback {
             Some(text::CHECK_END)
         } else {
             result.edit_failure().map(|failure| match failure {
+                EditFailure::EmptyResponse => text::PANEL_EMPTY_RESPONSE,
                 EditFailure::Rejected => text::PANEL_EDIT_REJECTED,
                 EditFailure::KeyChange => text::PANEL_EDIT_SKIPPED,
                 _ => text::PANEL_EDIT_FAILED,
@@ -85,7 +86,10 @@ impl Feedback {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use voxa::{domain::Dictionary, infrastructure::Language};
+    use voxa::{
+        domain::{Dictionary, EditSettings},
+        infrastructure::Language,
+    };
 
     #[test]
     fn edit_failure_keeps_the_delivery_status_and_only_manual_copy_is_actionable() {
@@ -93,6 +97,7 @@ mod tests {
             "Тест".into(),
             Err(EditFailure::Local),
             &Dictionary::default(),
+            EditSettings::default(),
         );
         let inserted = Feedback::new(&result, InsertionOutcome::Inserted);
         assert_eq!(inserted.title.get(Language::Russian), "Вставлено");

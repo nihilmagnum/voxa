@@ -8,10 +8,10 @@ Voice typing for **GNOME on Wayland**. Place the cursor in a chat, editor or ter
   <img src="docs/images/voxa-en.png" width="480" alt="Voxa showing the microphone and shortcuts for both recording modes">
 </p>
 
-Speak English, Russian or both in the same sentence. Whisper transcribes speech on your computer. Once you download a model, you can dictate offline on a CPU or use Vulkan for GPU acceleration.
+Speak English, Russian or both in the same sentence. Whisper and GigaAM transcribe speech on your computer. Once you download a model, you can dictate offline on a CPU or use Vulkan for GPU acceleration.
 
 - Use the [personal dictionary](docs/usage.md#personal-dictionary) to spell “Rabbit MQ” as `RabbitMQ`.
-- [Gentle editing](docs/usage.md#gentle-editing) adds punctuation and handles spoken corrections. For example, “Please move the meeting to Tuesday, sorry, Thursday” → “Please move the meeting to Thursday.”
+- In [text editing](docs/usage.md#text-editing), choose Gentle for punctuation and spoken corrections or Concise to remove fillers and shorten sentences.
 
 ## Install on Ubuntu 26.04 (amd64)
 
@@ -26,8 +26,8 @@ sha256sum --check SHA256SUMS && sudo apt install ./voxa_*_amd64.deb
 ## First dictation
 
 1. Open Voxa and approve the shortcuts in GNOME. The interface starts in Russian. Select **English** at the bottom of the window to switch.
-2. Under **Models → Speech recognition**, download and select a Whisper model.
-3. If you don't have Ollama, turn off **Models → Post-processing → Gentle editing**. The dictionary and automatic insertion still work.
+2. Under **Models → Speech recognition**, download and select Whisper Large v3 or GigaAM v4 RNN-T.
+3. If you don't have Ollama, turn off **Models → Post-processing → Text editing**. The dictionary and automatic insertion still work.
 4. Place the cursor in a text field. Hold **Ctrl+Alt+V** while you speak. For a longer recording, press **Ctrl+Alt+B** once to start and again to finish.
 
 If GNOME assigned different shortcuts, you'll see them in the Voxa window. To review text before pasting it, start recording with the microphone button. [Troubleshoot missing text](docs/usage.md#if-the-text-doesnt-appear)

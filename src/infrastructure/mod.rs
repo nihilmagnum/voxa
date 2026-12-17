@@ -7,6 +7,7 @@ mod credentials;
 mod dictionary_store;
 mod editor;
 mod focus;
+mod gigaam;
 #[cfg(feature = "vulkan")]
 mod gpu;
 pub mod hotkeys;
@@ -14,11 +15,13 @@ mod language;
 mod microphone;
 mod model_store;
 mod ollama;
+mod pcm;
 mod processor;
 mod recorder;
 mod runtime;
 mod speech;
-mod whisper_models;
+mod speech_models;
+mod worker;
 
 pub use audio::Audio;
 pub use credentials::Keyring;
@@ -30,4 +33,4 @@ pub use microphone::MicrophoneLevel;
 pub use model_store::LocalModels;
 pub use recorder::{LocalRecorder, Probe};
 pub use runtime::{disable_crash_dumps, initialize_process};
-pub use speech::Whisper;
+pub use speech::Recognizer;

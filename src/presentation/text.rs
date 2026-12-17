@@ -1,4 +1,6 @@
 use std::borrow::Cow;
+use voxa::application::SearchMode;
+use voxa::domain::EditMode;
 use voxa::infrastructure::{Language, hotkeys::ShortcutLabels};
 
 #[derive(Clone)]
@@ -105,6 +107,7 @@ pub const PANEL_COPY: Text = tr("Скопировать текст", "Copy text"
 pub const PANEL_COPYING: Text = tr("Копирование…", "Copying…");
 pub const PANEL_COPY_FAILED: Text = tr("Скопируйте в окне Voxa", "Copy in the Voxa window");
 pub const PANEL_EDIT_FAILED: Text = tr("Правка недоступна", "Editing unavailable");
+pub const PANEL_EMPTY_RESPONSE: Text = tr("Пустой ответ", "Empty response");
 pub const PANEL_EDIT_REJECTED: Text = tr("Правка отклонена", "Edit rejected");
 pub const PANEL_EDIT_SKIPPED: Text = tr("Правка пропущена", "Editing skipped");
 pub const CLIPBOARD_RESTORE_FAILED: Text = tr(
@@ -121,6 +124,10 @@ pub const ORIGINAL: Text = tr("Исходная расшифровка", "Origin
 pub const REVISION_FAILED: Text = tr(
     "Правка недоступна. Использована исходная расшифровка.",
     "Editing is unavailable. Used the original transcript.",
+);
+pub const EMPTY_EDIT_RESPONSE: Text = tr(
+    "Модель вернула пустой ответ. Использована исходная расшифровка.",
+    "The model returned an empty response. Used the original transcript.",
 );
 pub const EDIT_REJECTED: Text = tr(
     "Правка не прошла проверку. Использована исходная расшифровка.",
@@ -144,8 +151,8 @@ pub const ENDING_HINT: Text = tr(
 );
 pub const MODEL_UNAVAILABLE: Text = tr("Модель недоступна", "Model unavailable");
 pub const MODEL_HINT: Text = tr(
-    "Откройте «Модели» и проверьте выбор Whisper",
-    "Open Models and check which Whisper model is selected",
+    "Откройте «Модели» и проверьте модель распознавания",
+    "Open Models and check which speech model is selected",
 );
 pub const MIC_UNAVAILABLE: Text = tr("Микрофон недоступен", "Microphone unavailable");
 pub const MIC_HINT: Text = tr(
@@ -240,8 +247,15 @@ pub const MODEL_SETTINGS_UNREADABLE: Text = tr(
     "Couldn’t read models.json. Fix the file and restart Voxa. Until then, you can only copy text manually. Your settings will be preserved.",
 );
 pub const RECOGNITION: Text = tr("Распознавание", "Speech recognition");
-pub const SEARCH_MODE: Text = tr("Режим распознавания", "Decoding mode");
-pub const GREEDY: Text = tr("Быстрый", "Fast");
+pub const SEARCH_MODE: Text = tr("Режим Whisper", "Whisper decoding");
+impl From<SearchMode> for Text {
+    fn from(mode: SearchMode) -> Self {
+        match mode {
+            SearchMode::Greedy => tr("Быстрый", "Fast"),
+            SearchMode::Beam => tr("Beam Search", "Beam Search"),
+        }
+    }
+}
 pub const SEARCH_HINT: Text = tr(
     "Beam Search сравнивает варианты и может занять больше времени.",
     "Beam Search compares alternatives and can take longer.",
@@ -260,7 +274,25 @@ pub fn vad_download_hint(bytes: u64) -> Text {
     }
 }
 pub const POSTPROCESSING: Text = tr("Постобработка", "Post-processing");
-pub const GENTLE_EDIT: Text = tr("Бережная правка", "Gentle editing");
+pub const EDIT_TEXT: Text = tr("Правка текста", "Text editing");
+pub const EDIT_MODE: Text = tr("Режим правки", "Editing mode");
+impl From<EditMode> for Text {
+    fn from(mode: EditMode) -> Self {
+        match mode {
+            EditMode::Gentle => tr("Бережно", "Gentle"),
+            EditMode::Concise => tr("Кратко", "Concise"),
+        }
+    }
+}
+pub const EDIT_MODE_HINT: Text = tr(
+    "В режиме «Кратко» модель убирает слова-паразиты и сокращает фразы.",
+    "Concise mode removes filler words and rephrases sentences to make them shorter.",
+);
+pub const VALIDATE_EDITS: Text = tr("Проверять правки", "Check edits");
+pub const VALIDATE_EDITS_HINT: Text = tr(
+    "Без проверки Voxa примет даже правки с другим смыслом.",
+    "When off, Voxa accepts edits even if they change the meaning.",
+);
 pub fn cloud_edit(provider: &str) -> Text {
     tr("Правка", "Editing").map(|label| format!("{label} · {provider}"))
 }
@@ -300,6 +332,10 @@ pub const MODEL_ID: Text = tr("Поиск или ID модели", "Search or en
 pub const CUSTOM_HINT: Text = tr(
     "Загрузите список моделей или введите ID вручную.",
     "Load the model list or enter an ID manually.",
+);
+pub const CUSTOM_NO_MODELS: Text = tr(
+    "Сервер не вернул ни одной модели. Можно ввести ID вручную.",
+    "The server returned no models. You can enter a model ID manually.",
 );
 pub const MANUAL_MODEL: Text = tr(
     "Список недоступен. Проверьте адрес или введите ID модели вручную.",
@@ -373,7 +409,7 @@ pub const CHOOSE_LOCAL: Text = tr(
 );
 pub const CANCEL_DOWNLOAD: Text = tr("Отменить", "Cancel");
 pub const SEARCH: Text = tr("Поиск по названию", "Search by name");
-pub const CHOOSE_WHISPER: Text = tr("Выберите Whisper", "Choose Whisper model");
+pub const CHOOSE_SPEECH: Text = tr("Выберите модель распознавания", "Choose speech model");
 pub const NO_EDITING: Text = tr("Без правки", "Editing off");
 pub const MODEL_SAVE_FAILED: Text = tr(
     "Не удалось сохранить настройки моделей.",
@@ -436,17 +472,21 @@ pub const INSTALLED_ONLY: Text = tr(
     "Каталог недоступен. Показаны только установленные модели.",
     "Catalog unavailable. Showing installed models only.",
 );
-pub const WHISPER_READY: Text = tr(
-    "Многоязычные модели Whisper. Выбор действует со следующей диктовки.",
-    "Multilingual Whisper models. Your selection applies to the next dictation.",
+pub const WHISPER_OFFLINE: Text = tr(
+    "Каталог Whisper недоступен. Показаны GigaAM и установленные модели.",
+    "Whisper catalog unavailable. Showing GigaAM and installed models.",
 );
-pub const WHISPER_MISSING: Text = tr(
-    "Скачайте модель Whisper или выберите установленную.",
-    "Download a Whisper model or choose an installed one.",
+pub const SPEECH_READY: Text = tr(
+    "GigaAM распознаёт русский и английский. Whisper поддерживает и другие языки.",
+    "GigaAM supports Russian and English. Whisper supports additional languages.",
+);
+pub const SPEECH_MISSING: Text = tr(
+    "Скачайте модель распознавания или выберите установленную.",
+    "Download a speech model or choose an installed one.",
 );
 pub const EDITOR_READY: Text = tr(
-    "Правка пунктуации, запинок и оговорок на этом устройстве.",
-    "Correct punctuation, hesitations and slips of the tongue on this device.",
+    "Текст обрабатывается на этом устройстве.",
+    "Text is edited on this device.",
 );
 pub const EDITOR_MISSING: Text = tr(
     "Выберите или скачайте модель. Пока правка недоступна, текст можно скопировать вручную.",
@@ -474,10 +514,10 @@ pub const NEW_RECORDING: Text = tr("Новая запись", "New recording");
 pub const COPY: Text = tr("Копировать", "Copy");
 pub const COPIED: Text = tr("Скопировано", "Copied");
 
-pub fn model_summary(whisper: Text, editor: Text) -> Text {
+pub fn model_summary(speech: Text, editor: Text) -> Text {
     Text {
-        ru: format!("{}  ·  {}", whisper.ru, editor.ru).into(),
-        en: format!("{}  ·  {}", whisper.en, editor.en).into(),
+        ru: format!("{}  ·  {}", speech.ru, editor.ru).into(),
+        en: format!("{}  ·  {}", speech.en, editor.en).into(),
     }
 }
 

@@ -10,7 +10,7 @@ On Ubuntu 26.04, install the dependencies and clone the repository.
 
 ```sh
 sudo apt install git build-essential cmake clang libclang-dev pkg-config \
-  libgtk-4-dev libvulkan-dev glslc desktop-file-utils pulseaudio-utils \
+  libgtk-4-dev libvulkan-dev glslc spirv-headers desktop-file-utils pulseaudio-utils \
   ibus python3-gi gir1.2-ibus-1.0 libsecret-tools xwayland
 git clone https://github.com/nihilmagnum/voxa.git
 cd voxa
@@ -23,9 +23,9 @@ make install
 "$HOME/.local/bin/voxa"
 ```
 
-For a CPU-only build, omit `libvulkan-dev` and `glslc` and use `make install CARGO_FLAGS=--no-default-features`.
+For a CPU-only build, omit `libvulkan-dev`, `glslc` and `spirv-headers` and use `make install CARGO_FLAGS=--no-default-features`.
 
-The per-user launcher takes precedence over the system package. Run `make uninstall` from the checkout to remove the local binary, launcher, icon and login entry. Your models, settings and keys stay in place.
+The per-user launcher takes precedence over the system package. Run `make uninstall` from the checkout to remove both local binaries, launcher, icon and login entry. Your models, settings and keys stay in place.
 
 ## Run the checks
 
@@ -54,7 +54,7 @@ To publish a release, update the version in `Cargo.toml`, refresh `Cargo.lock` w
 
 ## Test with local models
 
-Two tests are ignored by default. They use local Ollama with `qwen3.5:9b` and a Whisper model. Provide a synthetic recording containing “привет” as mono 16 kHz little-endian float32 PCM without a container header.
+Three tests are ignored by default. They use local Ollama with `qwen3.5:9b`, a Whisper model and GigaAM v4 installed through Voxa. Provide a synthetic recording containing “привет” as mono 16 kHz little-endian float32 PCM without a container header.
 
 ```sh
 export VOXA_MODEL="$HOME/.local/share/voxa/ggml-large-v3.bin"
@@ -62,7 +62,7 @@ export VOXA_AUDIO=/path/to/greeting.raw
 cargo test --locked -- --include-ignored
 ```
 
-For a single sample, run `cargo run --locked --release --example replay -- "$VOXA_AUDIO"`. The replay tool prints transcripts to the terminal. Use synthetic data. See the [Russian corpus guide](tests/corpus/README.md) for comparisons across recordings.
+To replay with GigaAM, select it in Voxa, unset `VOXA_MODEL` and run `make build` to build the sibling `voxa-gigaam` worker. Replay uses the saved recognition settings and local default editor. For a single sample, run `cargo run --locked --release --example replay -- "$VOXA_AUDIO"`. The replay tool prints transcripts to the terminal. Use synthetic data. See the [Russian corpus guide](tests/corpus/README.md) for comparisons across recordings.
 
 ## Code map
 
@@ -70,7 +70,7 @@ For a single sample, run `cargo run --locked --release --example replay -- "$VOX
 | --- | --- |
 | [src/domain](src/domain) | Dictation state transitions, dictionary rules and validation of proposed edits |
 | [src/application](src/application) | Recording and insertion flow, model selection, credentials and persistence interfaces |
-| [src/infrastructure](src/infrastructure) | Microphone, Whisper, providers, keyring, desktop portals and insertion helpers |
+| [src/infrastructure](src/infrastructure) | Microphone, Whisper, GigaAM, providers, keyring, desktop portals and insertion helpers |
 | [src/presentation](src/presentation) | GTK window, recording panel and localized controls |
 | [src/main.rs](src/main.rs) | Application startup and component wiring |
 

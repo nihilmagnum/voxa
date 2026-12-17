@@ -1,5 +1,7 @@
 use super::catalog::{self, Source};
-use crate::application::{Model, ModelCatalog, ModelError, ModelId};
+use crate::application::{
+    Model, ModelCatalog, ModelError, ModelId, SpeechModel, SpeechWeights, WhisperId,
+};
 use gtk::glib::{self, Checksum, ChecksumType};
 use rustix::fs::{AtFlags, CWD, Mode, OFlags, linkat, open};
 use serde::{Deserialize, Serialize};
@@ -31,24 +33,38 @@ struct Lfs {
 }
 
 struct Weights {
-    id: String,
     bytes: u64,
     sha256: String,
+}
+
+struct WhisperFile {
+    id: WhisperId,
+    weights: Weights,
     updated_at: Option<i64>,
 }
 
-pub(super) const SILERO_BYTES: u64 = 885_098;
+const GIGAAM_FILE: &str = "gigaam-v4-e2e-rnnt-F16.gguf";
+const GIGAAM_REPO: &str = "handy-computer/gigaam-v4-e2e-rnnt-gguf";
+const GIGAAM_REVISION: &str = "442d9ac7b0e71f6db48ad8021600a51bf48509c8";
 
-fn silero() -> Weights {
+fn gigaam() -> Weights {
     Weights {
-        id: "silero-v6.2.0".into(),
-        bytes: SILERO_BYTES,
-        sha256: "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987".into(),
-        updated_at: None,
+        bytes: 478_906_688,
+        sha256: "2316a5ed089c77567ad0efcb2a334d8af5ab043188f877d47d77b39464ecb39e".into(),
     }
 }
 
-fn source() -> Source<Weights> {
+pub(super) const SILERO_BYTES: u64 = 885_098;
+const SILERO_FILE: &str = "ggml-silero-v6.2.0.bin";
+
+fn silero() -> Weights {
+    Weights {
+        bytes: SILERO_BYTES,
+        sha256: "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987".into(),
+    }
+}
+
+fn source() -> Source<WhisperFile> {
     Source::new("whisper.json", fetch, parse)
 }
 
@@ -89,34 +105,28 @@ fn fetch() -> Option<Vec<u8>> {
     serde_json::to_vec(&files).ok()
 }
 
-pub(super) fn valid_id(id: &str) -> bool {
-    id.starts_with(|c: char| c.is_ascii_alphanumeric())
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-}
-
-fn model_id(filename: &str) -> Option<&str> {
+fn whisper_id(filename: &str) -> Option<WhisperId> {
     let id = filename.strip_prefix("ggml-")?.strip_suffix(".bin")?;
-    // У одноязычных английских вариантов в имени есть суффикс .en.
-    valid_id(id).then_some(id)
+    WhisperId::parse(id)
 }
 
-fn parse(data: &[u8]) -> Option<Vec<Weights>> {
+fn parse(data: &[u8]) -> Option<Vec<WhisperFile>> {
     let files: Vec<HubFile> = serde_json::from_slice(data).ok()?;
     let mut weights = Vec::new();
     for file in files {
-        let Some(id) = model_id(&file.path) else {
+        let Some(id) = whisper_id(&file.path) else {
             continue;
         };
         let sha256 = file.lfs?.oid;
         if file.size == 0 || sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
         }
-        weights.push(Weights {
-            id: id.into(),
-            bytes: file.size,
-            sha256: sha256.to_ascii_lowercase(),
+        weights.push(WhisperFile {
+            id,
+            weights: Weights {
+                bytes: file.size,
+                sha256: sha256.to_ascii_lowercase(),
+            },
             updated_at: file
                 .last_commit
                 .and_then(|commit| catalog::timestamp(&commit.date)),
@@ -129,17 +139,20 @@ fn directory() -> PathBuf {
     glib::user_data_dir().join("voxa")
 }
 
-fn filename(id: &str) -> String {
-    format!("ggml-{id}.bin")
+fn whisper_filename(id: &WhisperId) -> String {
+    format!("ggml-{}.bin", id.as_str())
 }
 
 impl Weights {
     fn install(
         &self,
-        source: impl Read,
+        repo: &str,
+        revision: &str,
+        filename: &str,
         mut progress: impl FnMut(u64, u64) -> Result<(), ModelError>,
     ) -> Result<(), ModelError> {
-        let path = directory().join(filename(&self.id));
+        let source = fetch_model(repo, revision, filename)?;
+        let path = directory().join(filename);
         let directory = path.parent().unwrap();
         fs::create_dir_all(directory).map_err(|_| ModelError::Storage)?;
         // Безымянный файл исчезнет и при выходе из приложения во время загрузки.
@@ -188,20 +201,25 @@ impl Weights {
     }
 }
 
-pub(super) fn path(id: &str) -> Option<String> {
-    if !valid_id(id) {
-        return None;
+pub(super) fn weights(model: &SpeechModel) -> Option<SpeechWeights> {
+    let installed_path = |filename: &str| {
+        let path = directory().join(filename);
+        if !path.is_file() {
+            return None;
+        }
+        path.into_os_string().into_string().ok()
+    };
+    match model {
+        SpeechModel::GigaAmV4 => installed_path(GIGAAM_FILE).map(SpeechWeights::GigaAm),
+        SpeechModel::Whisper(id) => {
+            installed_path(&whisper_filename(id)).map(SpeechWeights::Whisper)
+        }
     }
-    let path = directory().join(filename(id));
-    if !path.is_file() {
-        return None;
-    }
-    path.into_os_string().into_string().ok()
 }
 
 pub(super) fn vad_path() -> Option<String> {
     let weights = silero();
-    let path = directory().join(filename(&weights.id));
+    let path = directory().join(SILERO_FILE);
     if path.metadata().ok()?.len() != weights.bytes {
         return None;
     }
@@ -219,10 +237,10 @@ fn installed() -> Vec<Model> {
         .flatten()
         .filter_map(|entry| {
             let name = entry.file_name();
-            let id = model_id(name.to_str()?)?;
+            let id = whisper_id(name.to_str()?)?;
             let metadata = entry.path().metadata().ok()?;
-            metadata.is_file().then(|| Model {
-                id: ModelId::Whisper(id.into()),
+            metadata.is_file().then_some(Model {
+                id: ModelId::Speech(SpeechModel::Whisper(id)),
                 bytes: metadata.len(),
                 installed: true,
                 family_updated_at: None,
@@ -233,16 +251,26 @@ fn installed() -> Vec<Model> {
 
 pub(super) fn list(preview: &dyn Fn(Vec<Model>)) -> ModelCatalog {
     let local = installed();
-    source().list(preview, |weights| merge(&local, weights))
+    let gigaam = Model {
+        id: ModelId::Speech(SpeechModel::GigaAmV4),
+        bytes: gigaam().bytes,
+        installed: weights(&SpeechModel::GigaAmV4).is_some(),
+        family_updated_at: catalog::timestamp("2026-12-02T08:32:45Z"),
+    };
+    source().list(preview, |weights| {
+        let mut models = merge(&local, weights);
+        models.push(gigaam.clone());
+        models
+    })
 }
 
-fn merge(local: &[Model], weights: &[Weights]) -> Vec<Model> {
+fn merge(local: &[Model], weights: &[WhisperFile]) -> Vec<Model> {
     let mut models = local.to_vec();
     for w in weights {
-        if !local.iter().any(|m| m.name() == w.id) {
+        if !local.iter().any(|m| m.name() == w.id.as_str()) {
             models.push(Model {
-                id: ModelId::Whisper(w.id.clone()),
-                bytes: w.bytes,
+                id: ModelId::Speech(SpeechModel::Whisper(w.id.clone())),
+                bytes: w.weights.bytes,
                 installed: false,
                 family_updated_at: None,
             });
@@ -254,8 +282,8 @@ fn merge(local: &[Model], weights: &[Weights]) -> Vec<Model> {
         let base = id.split_once("-q").map_or(id, |(base, _)| base);
         model.family_updated_at = weights
             .iter()
-            .find(|w| w.id == base)
-            .or_else(|| weights.iter().find(|w| w.id == id))
+            .find(|w| w.id.as_str() == base)
+            .or_else(|| weights.iter().find(|w| w.id.as_str() == id))
             .and_then(|w| w.updated_at);
     }
     models.sort_by(|a, b| a.name().cmp(b.name()));
@@ -263,35 +291,43 @@ fn merge(local: &[Model], weights: &[Weights]) -> Vec<Model> {
 }
 
 pub(super) fn download(
-    id: &str,
+    model: &SpeechModel,
     progress: impl FnMut(u64, u64) -> Result<(), ModelError>,
 ) -> Result<(), ModelError> {
-    let weights = source()
-        .cached()
-        .into_iter()
-        .find(|weights| weights.id == id)
-        .ok_or(ModelError::Download)?;
-    weights.install(fetch_model("ggerganov/whisper.cpp", id)?, progress)
+    match model {
+        SpeechModel::GigaAmV4 => {
+            gigaam().install(GIGAAM_REPO, GIGAAM_REVISION, GIGAAM_FILE, progress)
+        }
+        SpeechModel::Whisper(id) => {
+            let file = source()
+                .cached()
+                .into_iter()
+                .find(|file| &file.id == id)
+                .ok_or(ModelError::Download)?;
+            file.weights.install(
+                "ggerganov/whisper.cpp",
+                "main",
+                &whisper_filename(id),
+                progress,
+            )
+        }
+    }
 }
 
 pub(super) fn download_vad(
     progress: impl FnMut(u64, u64) -> Result<(), ModelError>,
 ) -> Result<(), ModelError> {
     let weights = silero();
-    let source = fetch_model("ggml-org/whisper-vad", &weights.id)?;
+    let source = fetch_model("ggml-org/whisper-vad", "main", SILERO_FILE)?;
     let mut bytes = Vec::with_capacity(weights.bytes as usize);
     weights.copy_verified(source, &mut bytes, progress)?;
     let dir = directory();
     fs::create_dir_all(&dir).map_err(|_| ModelError::Storage)?;
-    glib::file_set_contents(dir.join(filename(&weights.id)), &bytes)
-        .map_err(|_| ModelError::Storage)
+    glib::file_set_contents(dir.join(SILERO_FILE), &bytes).map_err(|_| ModelError::Storage)
 }
 
-fn fetch_model(repo: &str, id: &str) -> Result<impl Read, ModelError> {
-    let url = format!(
-        "https://huggingface.co/{repo}/resolve/main/{}",
-        filename(id)
-    );
+fn fetch_model(repo: &str, revision: &str, filename: &str) -> Result<impl Read, ModelError> {
+    let url = format!("https://huggingface.co/{repo}/resolve/{revision}/{filename}");
     let response = ureq::Agent::config_builder()
         .https_only(true)
         .timeout_connect(Some(Duration::from_secs(20)))
@@ -335,13 +371,14 @@ fn only_multilingual_weights_with_an_integrity_check_are_offered() {
     let response = serde_json::json!([
         {"path": "ggml-future-q5_1.bin", "size": 20, "lfs": {"oid": digest}},
         {"path": "ggml-future.en-q5_1.bin", "size": 16, "lfs": {"oid": digest}},
-        {"path": filename(&silero().id), "size": silero().bytes, "lfs": {"oid": silero().sha256}},
+        {"path": SILERO_FILE, "size": silero().bytes, "lfs": {"oid": silero().sha256}},
+        {"path": "ggml-gigaam-v4-e2e-rnnt.bin", "size": 20, "lfs": {"oid": digest}},
         {"path": "ggml-test/../../model.bin", "size": 5, "lfs": {"oid": digest}},
         {"path": "ggml-test-encoder.mlmodelc.zip", "size": 50}
     ]);
     let weights = parse(&serde_json::to_vec(&response).unwrap()).unwrap();
     assert_eq!(weights.len(), 1);
-    assert_eq!(weights[0].id, "future-q5_1");
-    assert_eq!(weights[0].sha256, digest);
+    assert_eq!(weights[0].id.as_str(), "future-q5_1");
+    assert_eq!(weights[0].weights.sha256, digest);
     assert!(parse(br#"[{"path":"ggml-model.bin","size":20,"lfs":{"oid":"bad"}}]"#).is_none());
 }

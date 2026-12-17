@@ -15,6 +15,7 @@ cargo metadata --locked --format-version 1
 | --- | --- | --- |
 | [whisper-rs and whisper-rs-sys](https://codeberg.org/tazz4843/whisper-rs) | Rust bindings and native build | Unlicense for the bindings |
 | [whisper.cpp](https://github.com/ggml-org/whisper.cpp) | Native speech recognition, built by whisper-rs-sys | [MIT notice from the bundled source](docs/licenses/whisper.cpp.txt) |
+| [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) | GigaAM inference and Rust bindings in `voxa-gigaam` | MIT, see also the [third-party notices](https://github.com/handy-computer/transcribe.cpp/blob/main/THIRD-PARTY-LICENSES.md) |
 | [gtk4-rs](https://github.com/gtk-rs/gtk4-rs) | GTK bindings | MIT |
 | [ashpd](https://github.com/bilelmoussaoui/ashpd) | Desktop portals | MIT |
 | [ksni](https://github.com/iovxw/ksni) | Status icon and menu in the GNOME top bar | Unlicense |
@@ -27,7 +28,8 @@ This table highlights major components. For a binary distribution, review all de
 
 Voxa's source tree contains no model weights. Check the license for each model before using or redistributing it.
 
-- Speech recognition downloads use the [Whisper files on Hugging Face](https://huggingface.co/ggerganov/whisper.cpp). See the [Whisper project](https://github.com/openai/whisper) for model details.
+- Whisper downloads use the [Whisper files on Hugging Face](https://huggingface.co/ggerganov/whisper.cpp). See the [Whisper project](https://github.com/openai/whisper) for model details.
+- [GigaAM v4](https://github.com/salute-developers/GigaAM) uses the [F16 E2E RNN-T conversion by Handy](https://huggingface.co/handy-computer/gigaam-v4-e2e-rnnt-gguf/tree/442d9ac7b0e71f6db48ad8021600a51bf48509c8).
 - Optional voice activity detection uses [Silero VAD](https://github.com/snakers4/silero-vad). Voxa downloads the [whisper.cpp weights](https://huggingface.co/ggml-org/whisper-vad/tree/main) only on request.
 - Local editing uses [Ollama](https://ollama.com/) to manage models. The downloadable catalog comes from the [community Ollama Library API](https://ollama.kinduff.com/). Check the model's own entry in the [Ollama library](https://ollama.com/library).
 - OpenAI, Claude and custom API connections use services configured by the user. Each service has its own terms, pricing and data handling policy.

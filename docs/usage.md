@@ -40,7 +40,7 @@ In a terminal, Voxa inserts one line without pressing Enter. It can't tell when 
 
 ## Personal dictionary
 
-If Whisper spells a name several ways, add a single entry in **Personal dictionary**.
+If the model spells a name several ways, add a single entry in **Personal dictionary**.
 
 | Field | Example |
 | --- | --- |
@@ -54,27 +54,32 @@ Changes apply to your next dictation, even with editing off. For recordings up t
 
 ## Speech recognition
 
-Open **Models → Speech recognition**. If the Whisper model you want isn't installed, click **Download**. Once it's installed, click **Select** unless the model already shows **✓ Selected**.
+Open **Models → Speech recognition**. If the model you want isn't installed, click **Download**. Once it's installed, click **Select** unless the model already shows **✓ Selected**.
 
-The default is Large v3. Voxa stores the files in `~/.local/share/voxa/`.
+Multilingual Whisper Large v3 is the default. For Russian and English, you can select **GigaAM v4 RNN-T** (about 479 MB). Your choice applies to the next dictation. Voxa stores the files in `~/.local/share/voxa/`.
 
 The settings above the model list apply to your next dictation.
 
-- **Fast** is the default. **Beam Search** compares several transcriptions and can take longer.
+- Whisper uses **Fast** by default. **Beam Search** compares several transcriptions and can take longer. Selecting GigaAM hides this setting and preserves your choice for Whisper.
 - **Voice activity detection (VAD)** skips silence at the start and end of the recording and keeps pauses between words. It's off by default. Click **Download and enable** to install Silero VAD. You can then switch it on and off without downloading it again.
 
-The first dictation may take longer. Voxa loads Whisper as you speak and keeps it in memory until you switch models or quit. If Vulkan acceleration fails, Voxa retries transcription on the CPU.
+The first dictation may take longer. Voxa loads the model as you speak and keeps it in memory until you switch models or quit. If Vulkan acceleration fails, Voxa retries transcription on the CPU.
 
 Quit Voxa with **Ctrl+Q** before using the following commands. For a source installation, use `"$HOME/.local/bin/voxa"` in place of `voxa` if that directory isn't in your `PATH`.
 
-- **Use an existing model.** Run `VOXA_MODEL="$HOME/.local/share/voxa/ggml-large-v3.bin" voxa` with the path to your file. This hides the model picker until you quit.
+- **Use an existing Whisper model.** Run `VOXA_MODEL="$HOME/.local/share/voxa/ggml-large-v3.bin" voxa` with the path to your file. This hides the model picker until you quit.
 - **CPU only.** Start Voxa with `VOXA_CPU=1 voxa`. Voxa also asks local Ollama to use the CPU for editing.
 
-## Gentle editing
+## Text editing
 
-Under **Models → Post-processing**, turn on **Gentle editing** to see the service tabs. Check the active service in the window header before your next recording. You can turn editing off with the same switch.
+Under **Models → Post-processing**, turn on **Text editing** and choose a mode. Voxa saves your choice and applies it to the next dictation with any service. The window header shows the active service.
 
-If the model is unavailable or Voxa rejects its edit, you get the original transcript with dictionary substitutions. The Voxa window shows the reason. Voxa won't send your text to another service if editing fails.
+- **Gentle** (default) keeps your wording, adds punctuation and handles spoken corrections. “Move the meeting to Tuesday, sorry, Thursday” → “Move the meeting to Thursday.”
+- **Concise** removes filler and lets the model rephrase what you said. “So, um, I just wanted to ask if you could please check the build” → “Could you please check the build?” Review the result before sending if exact wording matters.
+
+**Check edits** is on by default in both modes. Voxa compares the edit with the transcript and rejects unexpected changes. Turn it off to accept edits even if the model changes the meaning, a name or a number. Automatic insertion still works.
+
+If the model is unavailable or returns an empty response, Voxa uses the original transcript with dictionary substitutions. The same applies if Voxa rejects the edit. The Voxa window shows the reason. Voxa won't send your text to another service if editing fails.
 
 ### On this computer
 

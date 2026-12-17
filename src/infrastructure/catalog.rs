@@ -91,7 +91,7 @@ impl<T> Source<T> {
             };
         }
         let state = if entries.is_empty() {
-            CatalogState::InstalledOnly
+            CatalogState::Unavailable
         } else {
             CatalogState::Cached
         };

@@ -30,7 +30,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake clang libclang-dev pkg-config libgtk-4-dev \
-            libvulkan-dev glslc desktop-file-utils python3-gi jq dpkg-dev
+            libvulkan-dev glslc spirv-headers desktop-file-utils python3-gi jq dpkg-dev
       - name: Set up stable Rust
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt --component clippy

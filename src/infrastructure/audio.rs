@@ -17,18 +17,19 @@ impl Audio {
         &self.0
     }
 
-    pub(crate) fn samples(self) -> Vec<f32> {
+    pub(super) fn audible_bytes(&self) -> &[u8] {
         let (frames, _) = self.0.as_chunks::<4>();
         // Цифровая тишина на краях сдвигает окна Whisper и может скрыть смену языка.
         let audible = |frame: &[u8; 4]| f32::from_le_bytes(*frame) != 0.0;
         let Some(first) = frames.iter().position(audible) else {
-            return Vec::new();
+            return &[];
         };
         let last = frames.iter().rposition(audible).unwrap();
-        frames[first..=last]
-            .iter()
-            .map(|sample| f32::from_le_bytes(*sample))
-            .collect()
+        frames[first..=last].as_flattened()
+    }
+
+    pub(crate) fn samples(&self) -> Vec<f32> {
+        super::pcm::samples(self.audible_bytes())
     }
 }
 
