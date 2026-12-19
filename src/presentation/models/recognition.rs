@@ -1,6 +1,6 @@
 use super::{
-    DownloadTarget, Locale, Localized, ModelError, ModelService, mode_row, model_error, row, text,
-    track_download,
+    DownloadTarget, Locale, Localized, ModelError, ModelService, mode_buttons, mode_row,
+    model_error, row, text, track_download,
 };
 use gtk::{glib, prelude::*};
 use std::rc::Rc;
@@ -38,10 +38,8 @@ fn add_search(
 ) {
     let service = service.clone();
     let error = error.clone();
-    card.append(&mode_row(
+    let buttons = mode_buttons(
         locale,
-        text::SEARCH_MODE,
-        text::SEARCH_HINT,
         [SearchMode::Greedy, SearchMode::Beam],
         selected,
         move |search| {
@@ -54,6 +52,12 @@ fn add_search(
                 &error,
             )
         },
+    );
+    card.append(&mode_row(
+        locale,
+        text::SEARCH_MODE,
+        text::SEARCH_HINT,
+        &buttons,
     ));
 }
 

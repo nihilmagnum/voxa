@@ -150,7 +150,7 @@ window.voxa {
 .voxa .dictionary { padding: 1px 1px 5px; }
 .voxa .word-form { padding: 16px 18px; }
 .voxa .word-label { font-weight: 650; }
-.voxa .word-form entry, .voxa .api-key passwordentry, .voxa .api-key entry {
+.voxa .prompt, .voxa .word-form entry, .voxa .api-key passwordentry, .voxa .api-key entry {
   padding: 0 12px;
   min-height: 36px;
   border-radius: 9px;
@@ -159,7 +159,9 @@ window.voxa {
   background: mix(@card, @ink, 0.04);
   box-shadow: none;
 }
-.voxa .word-form entry:focus-within, .voxa .api-key passwordentry:focus-within, .voxa .api-key entry:focus-within {
+.voxa .prompt { padding: 0; }
+.voxa .prompt textview, .voxa .prompt textview text { background: transparent; color: @ink; }
+.voxa .prompt:focus-within, .voxa .word-form entry:focus-within, .voxa .api-key passwordentry:focus-within, .voxa .api-key entry:focus-within {
   border-color: @jade;
   box-shadow: 0 0 0 1px @jade;
 }

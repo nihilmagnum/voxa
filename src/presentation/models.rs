@@ -1,5 +1,6 @@
 mod cloud;
 mod compatible;
+mod prompt;
 mod recognition;
 
 use super::{
@@ -74,7 +75,7 @@ pub fn add_page(
     disabled.set_xalign(0.);
     disabled.add_css_class("caption");
     editors.append(&disabled);
-    let editing = editing_options(locale, &summary, settings.editing);
+    let editing = editing_options(locale, pages, &page.body, &summary, &settings.editing);
     editors.append(&editing);
     let providers = gtk::Stack::new();
     let choices = gtk::StackSwitcher::builder().stack(&providers).build();
@@ -134,17 +135,34 @@ pub fn add_page(
     page.open
 }
 
-fn editing_options(locale: &Locale, summary: &Summary, settings: EditSettings) -> gtk::Box {
+fn editing_options(
+    locale: &Locale,
+    pages: &gtk::Stack,
+    models: &gtk::Box,
+    summary: &Summary,
+    settings: &EditSettings,
+) -> gtk::Box {
     let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
     card.add_css_class("surface");
+    let edit = locale.button(text::EDIT);
+    edit.add_css_class("new-recording");
+    let open = edit.clone();
     let mode_summary = summary.clone();
-    card.append(&mode_row(
+    let buttons = mode_buttons(
         locale,
-        text::EDIT_MODE,
-        text::EDIT_MODE_HINT,
-        [EditMode::Gentle, EditMode::Concise],
+        [EditMode::Gentle, EditMode::Concise, EditMode::Custom],
         settings.mode(),
         move |mode| {
+            let Some(settings) = mode_summary.service.settings() else {
+                return false;
+            };
+            if mode == settings.editing.mode() {
+                return true;
+            }
+            if mode == EditMode::Custom && settings.editing.custom_prompt().trim().is_empty() {
+                open.emit_clicked();
+                return false;
+            }
             if mode_summary.service.set_edit_mode(mode).is_err() {
                 mode_summary.title.set(text::MODEL_SAVE_FAILED);
                 return false;
@@ -152,10 +170,18 @@ fn editing_options(locale: &Locale, summary: &Summary, settings: EditSettings) -
             mode_summary.update();
             true
         },
+    );
+    let [_, _, custom] = &buttons;
+    prompt::add(locale, pages, models, summary, &edit, custom);
+    card.append(&mode_row(
+        locale,
+        text::EDIT_MODE,
+        text::EDIT_MODE_HINT,
+        &buttons,
     ));
     card.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     let validate = gtk::Switch::builder()
-        .active(settings.validation_enabled())
+        .active(settings.builtin_validation_enabled())
         .build();
     validate.add_css_class("revision");
     let summary = summary.clone();
@@ -171,53 +197,75 @@ fn editing_options(locale: &Locale, summary: &Summary, settings: EditSettings) -
         summary.update();
         glib::Propagation::Proceed
     });
-    card.append(&row(
+    let validation = row(
         locale,
         text::VALIDATE_EDITS,
         &locale.label(text::VALIDATE_EDITS_HINT),
         &validate,
-    ));
+    );
+    let prompt = row(
+        locale,
+        text::CUSTOM_PROMPT,
+        &locale.label(text::CUSTOM_PROMPT_HINT),
+        &edit,
+    );
+    custom
+        .bind_property("active", &validation, "visible")
+        .sync_create()
+        .invert_boolean()
+        .build();
+    custom
+        .bind_property("active", &prompt, "visible")
+        .sync_create()
+        .build();
+    card.append(&validation);
+    card.append(&prompt);
     card
 }
 
-fn mode_row<T: Copy + Eq + Into<Text> + 'static>(
+fn mode_buttons<T: Copy + Eq + Into<Text> + 'static, const N: usize>(
     locale: &Locale,
-    title: Text,
-    hint: Text,
-    options: [T; 2],
+    options: [T; N],
     selected: T,
     save: impl Fn(T) -> bool + 'static,
-) -> gtk::Box {
+) -> [gtk::ToggleButton; N] {
+    let buttons = options.map(|mode| {
+        let button = gtk::ToggleButton::new();
+        locale.bind(&button, "label", mode.into());
+        button
+    });
+    for button in buttons.iter().skip(1) {
+        button.set_group(buttons.first());
+    }
+    let current = Rc::new(glib::WeakRef::new());
+    let save = Rc::new(save);
+    for (mode, button) in options.into_iter().zip(&buttons) {
+        if selected == mode {
+            button.set_active(true);
+            current.set(Some(button));
+        }
+        let save = save.clone();
+        let current = current.clone();
+        button.connect_toggled(move |button| {
+            if !button.is_active() || current.upgrade().as_ref() == Some(button) {
+                return;
+            }
+            if save(mode) {
+                current.set(Some(button));
+            } else if let Some(previous) = current.upgrade() {
+                previous.set_active(true);
+            }
+        });
+    }
+    buttons
+}
+
+fn mode_row(locale: &Locale, title: Text, hint: Text, buttons: &[gtk::ToggleButton]) -> gtk::Box {
     let choices = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     choices.add_css_class("linked");
     choices.add_css_class("segments");
-    let [first, second] = options;
-    let [left, right] = options.map(|mode| {
-        let button = gtk::ToggleButton::new();
-        locale.bind(&button, "label", mode.into());
-        choices.append(&button);
-        button
-    });
-    right.set_group(Some(&left));
-    left.set_active(selected == first);
-    right.set_active(selected == second);
-    let save = Rc::new(save);
-    let restoring = Rc::new(Cell::new(false));
-    for (mode, button, other) in [(first, &left, &right), (second, &right, &left)] {
-        let save = save.clone();
-        let restoring = restoring.clone();
-        let other = other.downgrade();
-        button.connect_toggled(move |button| {
-            if button.is_active()
-                && !restoring.get()
-                && !save(mode)
-                && let Some(previous) = other.upgrade()
-            {
-                restoring.set(true);
-                previous.set_active(true);
-                restoring.set(false);
-            }
-        });
+    for button in buttons {
+        choices.append(button);
     }
     row(locale, title, &locale.label(hint), &choices)
 }

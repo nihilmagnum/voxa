@@ -97,7 +97,7 @@ mod tests {
             "Тест".into(),
             Err(EditFailure::Local),
             &Dictionary::default(),
-            EditSettings::default(),
+            &EditSettings::default(),
         );
         let inserted = Feedback::new(&result, InsertionOutcome::Inserted);
         assert_eq!(inserted.title.get(Language::Russian), "Вставлено");

@@ -76,8 +76,9 @@ Under **Models → Post-processing**, turn on **Text editing** and choose a mode
 
 - **Gentle** (default) keeps your wording, adds punctuation and handles spoken corrections. “Move the meeting to Tuesday, sorry, Thursday” → “Move the meeting to Thursday.”
 - **Concise** removes filler and lets the model rephrase what you said. “So, um, I just wanted to ask if you could please check the build” → “Could you please check the build?” Review the result before sending if exact wording matters.
+- **Custom** replaces the built-in instructions with your own prompt. The first time you open the editor, Voxa suggests a prompt in the interface language. Edit or replace it and click **Save**. Voxa sends the transcript as a separate message and accepts any nonempty reply without checking it. Voxa keeps your prompt when you switch modes. Click **Edit** to change it.
 
-**Check edits** is on by default in both modes. Voxa compares the edit with the transcript and rejects unexpected changes. Turn it off to accept edits even if the model changes the meaning, a name or a number. Automatic insertion still works.
+**Check edits** applies to **Gentle** and **Concise** and is on by default. Voxa compares the edit with the transcript and rejects unexpected changes. Turn it off to accept edits even if the model changes the meaning, a name or a number. Automatic insertion still works.
 
 If the model is unavailable or returns an empty response, Voxa uses the original transcript with dictionary substitutions. The same applies if Voxa rejects the edit. The Voxa window shows the reason. Voxa won't send your text to another service if editing fails.
 
@@ -119,7 +120,7 @@ Enable **☰ → Start at login** to start Voxa without a window. To quit comple
 | Default path | Contents |
 | --- | --- |
 | `~/.config/voxa/language` | Interface language. Change it at the bottom of the main window independently of the language you speak. |
-| `~/.config/voxa/models.json` | Model selection, recognition and editing settings, and custom server address. The keyring stores API keys separately. |
+| `~/.config/voxa/models.json` | Model selection, recognition and editing settings, custom prompt and server address. The keyring stores API keys separately. |
 | `~/.config/voxa/dictionary.json` | Personal dictionary. If the file is absent, Voxa reads the old `dictionary.txt`. |
 | `~/.cache/voxa/` | Model catalogs |
 

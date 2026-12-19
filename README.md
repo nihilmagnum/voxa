@@ -11,7 +11,7 @@ Voice typing for **GNOME on Wayland**. Place the cursor in a chat, editor or ter
 Speak English, Russian or both in the same sentence. Whisper and GigaAM transcribe speech on your computer. Once you download a model, you can dictate offline on a CPU or use Vulkan for GPU acceleration.
 
 - Use the [personal dictionary](docs/usage.md#personal-dictionary) to spell “Rabbit MQ” as `RabbitMQ`.
-- In [text editing](docs/usage.md#text-editing), choose Gentle for punctuation and spoken corrections or Concise to remove fillers and shorten sentences.
+- In [text editing](docs/usage.md#text-editing), choose Gentle for punctuation and spoken corrections, Concise to shorten sentences or Custom to write your own prompt.
 
 ## Install on Ubuntu 26.04 (amd64)
 

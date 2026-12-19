@@ -87,27 +87,42 @@ pub struct RecognitionSettings {
 enum SavedEditMode {
     Gentle,
     Concise,
+    Custom,
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(remote = "EditSettings")]
 struct SavedEditSettings {
-    #[serde(default, with = "SavedEditMode", getter = "EditSettings::mode")]
+    #[serde(default, with = "SavedEditMode")]
     edit_mode: EditMode,
-    #[serde(
-        default = "default_edit_validation",
-        getter = "EditSettings::validation_enabled"
-    )]
+    #[serde(default = "default_edit_validation")]
     validate_edits: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    custom_prompt: String,
 }
 
 fn default_edit_validation() -> bool {
-    EditSettings::default().validation_enabled()
+    EditSettings::default().builtin_validation_enabled()
 }
 
-impl From<SavedEditSettings> for EditSettings {
-    fn from(saved: SavedEditSettings) -> Self {
-        Self::new(saved.edit_mode, saved.validate_edits)
+impl SavedEditSettings {
+    fn serialize<S: serde::Serializer>(
+        editing: &EditSettings,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        Self {
+            edit_mode: editing.mode(),
+            validate_edits: editing.builtin_validation_enabled(),
+            custom_prompt: editing.custom_prompt().to_owned(),
+        }
+        .serialize(serializer)
+    }
+
+    fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<EditSettings, D::Error> {
+        let saved: Self = Deserialize::deserialize(deserializer)?;
+        EditSettings::new(saved.edit_mode, saved.validate_edits, saved.custom_prompt)
+            .ok_or_else(|| serde::de::Error::custom("Missing custom editing prompt"))
     }
 }
 
@@ -482,13 +497,25 @@ impl ModelService {
 
     pub fn set_edit_mode(&self, mode: EditMode) -> Result<(), ModelError> {
         let mut settings = self.settings().ok_or(ModelError::Settings)?;
-        settings.editing = EditSettings::new(mode, settings.editing.validation_enabled());
+        settings.editing = settings
+            .editing
+            .with_mode(mode)
+            .ok_or(ModelError::Settings)?;
+        self.save(settings)
+    }
+
+    pub fn set_custom_prompt(&self, prompt: String) -> Result<(), ModelError> {
+        let mut settings = self.settings().ok_or(ModelError::Settings)?;
+        settings.editing = settings
+            .editing
+            .with_custom_prompt(prompt)
+            .ok_or(ModelError::Settings)?;
         self.save(settings)
     }
 
     pub fn set_edit_validation(&self, enabled: bool) -> Result<(), ModelError> {
         let mut settings = self.settings().ok_or(ModelError::Settings)?;
-        settings.editing = EditSettings::new(settings.editing.mode(), enabled);
+        settings.editing = settings.editing.with_validation(enabled);
         self.save(settings)
     }
 
@@ -818,18 +845,52 @@ mod tests {
         models.set_edit_validation(false).unwrap();
         let saved = serde_json::to_string(&models.settings().unwrap()).unwrap();
         let restored: ModelSettings = serde_json::from_str(&saved).unwrap();
-        assert_eq!(
-            restored.editing,
-            EditSettings::new(EditMode::Concise, false)
-        );
+        assert_eq!(restored.editing.mode(), EditMode::Concise);
+        assert!(!restored.editing.builtin_validation_enabled());
         assert!(matches!(
             first.postprocessing,
-            Postprocessing::Enabled { editing, .. } if editing == EditSettings::new(EditMode::Gentle, true)
+            Postprocessing::Enabled { editing, .. } if editing == EditSettings::default()
         ));
         assert!(matches!(
             models.begin_dictation().unwrap().postprocessing,
             Postprocessing::Enabled { editing, .. } if editing == restored.editing
         ));
+    }
+
+    #[test]
+    fn custom_prompt_survives_mode_changes_and_applies_to_the_next_recording() {
+        let store = TestStore {
+            initial: Some(ModelSettings::default()),
+            ..Default::default()
+        };
+        let models = ModelService::open(store, TestKeys::default(), None);
+        assert!(models.set_custom_prompt(" \n ".into()).is_err());
+        let prompt = "Translate into English.\nReturn only the translation.";
+        models.set_custom_prompt(prompt.into()).unwrap();
+        models.set_edit_mode(EditMode::Gentle).unwrap();
+        let saved = serde_json::to_string(&models.settings().unwrap()).unwrap();
+        let restored: ModelSettings = serde_json::from_str(&saved).unwrap();
+        assert!(restored.editing.builtin_validation_enabled());
+        assert_eq!(restored.editing.custom_prompt(), prompt);
+        models.set_edit_mode(EditMode::Custom).unwrap();
+        let plan = models.begin_dictation().unwrap();
+        models
+            .set_custom_prompt("Translate into German.".into())
+            .unwrap();
+        let result = process_recording(
+            &Default::default(),
+            |_| Ok("Доброе утро".into()),
+            &plan.postprocessing,
+            |_, editing, text| {
+                assert_eq!(editing.mode(), EditMode::Custom);
+                assert_eq!(editing.custom_prompt(), prompt);
+                assert_eq!(text, "Доброе утро");
+                Ok("Good morning".into())
+            },
+        )
+        .unwrap();
+        assert_eq!(result.text(), "Good morning");
+        assert!(result.may_insert());
     }
 
     #[test]

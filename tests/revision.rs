@@ -4,7 +4,7 @@ use voxa::domain::{Dictionary, EditFailure, EditMode, EditSettings, ResultText};
 fn process_edit(
     dictionary: &Dictionary,
     raw: &str,
-    editing: EditSettings,
+    editing: &EditSettings,
     reply: Result<&str, EditFailure>,
 ) -> ResultText {
     process_recording(
@@ -12,10 +12,10 @@ fn process_edit(
         |_| Ok(raw.into()),
         &Postprocessing::Enabled {
             editor: DEFAULT_EDITOR.into(),
-            editing,
+            editing: editing.clone(),
         },
         |_, selected, _| {
-            assert_eq!(selected, editing.mode());
+            assert_eq!(selected, editing);
             reply.map(str::to_owned)
         },
     )
@@ -24,7 +24,7 @@ fn process_edit(
 
 fn check_mode(mode: EditMode, corpus: &str) {
     let dictionary = parse_dictionary("NoSQL\nRabbitMQ = Rabbit MQ | рэббит эм кью\nМВт");
-    let editing = EditSettings::new(mode, true);
+    let editing = EditSettings::default().with_mode(mode).unwrap();
     let mut errors = Vec::new();
     for line in corpus.lines() {
         let mut fields = line.split('\t');
@@ -32,7 +32,7 @@ fn check_mode(mode: EditMode, corpus: &str) {
         let preferred = fields.next().unwrap();
         let rejected = fields.next();
         assert!(fields.next().is_none());
-        let result = process_edit(&dictionary, raw, editing, Ok(preferred));
+        let result = process_edit(&dictionary, raw, &editing, Ok(preferred));
         if result.edit_failure().is_some() || !result.may_insert() || result.text() != preferred {
             errors.push(format!(
                 "{mode:?}: expected {preferred:?}, got {:?} for {raw:?}",
@@ -40,7 +40,7 @@ fn check_mode(mode: EditMode, corpus: &str) {
             ));
         }
         if let Some(unsafe_edit) = rejected {
-            let result = process_edit(&dictionary, raw, editing, Ok(unsafe_edit));
+            let result = process_edit(&dictionary, raw, &editing, Ok(unsafe_edit));
             if result.edit_failure() != Some(EditFailure::Rejected)
                 || !result.may_insert()
                 || result.text() != dictionary.apply(raw)
@@ -60,18 +60,18 @@ fn disabling_validation_accepts_nonempty_edits_and_keeps_the_dictionary() {
     let dictionary = parse_dictionary("Voxa = вокса");
     let raw = "Почему у меня вокса работает через раз";
     for mode in [EditMode::Gentle, EditMode::Concise] {
-        let checked = EditSettings::new(mode, true);
-        let unchecked = EditSettings::new(mode, false);
+        let checked = EditSettings::default().with_mode(mode).unwrap();
+        let unchecked = checked.clone().with_validation(false);
         let edit = "Почему вокса иногда не срабатывает?";
-        let rejected = process_edit(&dictionary, raw, checked, Ok(edit));
+        let rejected = process_edit(&dictionary, raw, &checked, Ok(edit));
         assert_eq!(rejected.edit_failure(), Some(EditFailure::Rejected));
-        let accepted = process_edit(&dictionary, raw, unchecked, Ok(edit));
+        let accepted = process_edit(&dictionary, raw, &unchecked, Ok(edit));
         assert_eq!(accepted.text(), "Почему Voxa иногда не срабатывает?");
         assert_eq!(accepted.edit_failure(), None);
         assert!(accepted.may_insert());
 
         for mark in ["?", "…"] {
-            let result = process_edit(&dictionary, raw, unchecked, Ok(mark));
+            let result = process_edit(&dictionary, raw, &unchecked, Ok(mark));
             assert_eq!(result.text(), mark);
             assert!(result.may_insert());
         }
@@ -82,13 +82,18 @@ fn disabling_validation_accepts_nonempty_edits_and_keeps_the_dictionary() {
 fn empty_and_failed_edits_keep_the_original_and_report_the_cause() {
     let dictionary = parse_dictionary("Voxa = вокса");
     let raw = "Почему у меня вокса работает через раз";
-    for validate in [true, false] {
-        let editing = EditSettings::new(EditMode::Gentle, validate);
+    for editing in [
+        EditSettings::default(),
+        EditSettings::default().with_validation(false),
+        EditSettings::default()
+            .with_custom_prompt("Translate".into())
+            .unwrap(),
+    ] {
         for (reply, cause) in [
             (Ok("   "), EditFailure::EmptyResponse),
             (Err(EditFailure::Local), EditFailure::Local),
         ] {
-            let fallback = process_edit(&dictionary, raw, editing, reply);
+            let fallback = process_edit(&dictionary, raw, &editing, reply);
             assert_eq!(fallback.text(), "Почему у меня Voxa работает через раз");
             assert_eq!(fallback.edit_failure(), Some(cause));
         }

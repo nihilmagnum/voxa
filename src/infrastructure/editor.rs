@@ -2,7 +2,7 @@ use std::{sync::LazyLock, time::Duration};
 
 use super::{cloud, ollama};
 use crate::application::{CloudError, Editor};
-use crate::domain::{CORRECTIONS, EditFailure, EditMode, FILLERS};
+use crate::domain::{CORRECTIONS, EditFailure, EditMode, EditSettings, FILLERS};
 
 use serde::{Deserialize, Serialize};
 
@@ -95,10 +95,11 @@ struct Completion {
     message: Reply,
 }
 
-pub fn revise(editor: &Editor, mode: EditMode, text: &str) -> Result<String, EditFailure> {
-    match mode {
+pub fn revise(editor: &Editor, editing: &EditSettings, text: &str) -> Result<String, EditFailure> {
+    match editing.mode() {
         EditMode::Gentle => edit(editor, &GENTLE, text),
         EditMode::Concise => edit(editor, CONCISE, &format!("<speech>{text}</speech>")),
+        EditMode::Custom => edit(editor, editing.custom_prompt(), text),
     }
 }
 
