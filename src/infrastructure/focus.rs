@@ -38,12 +38,18 @@ pub struct Focus {
     _subscriptions: Vec<SignalSubscription>,
 }
 
-pub struct OriginalField(Weak<Field>);
+struct FieldRef(Weak<Field>);
+
+pub struct OriginalField {
+    field: FieldRef,
+    input: Input,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Input {
     Text,
     Terminal,
+    Panel,
 }
 
 impl Focus {
@@ -194,11 +200,11 @@ impl Insertion for Option<Focus> {
                 return None;
             }
             focus.keyboard.begin_dictation();
-            OriginalField(Rc::downgrade(field))
+            FieldRef(Rc::downgrade(field))
         };
         Some(glib::spawn_future_local(async move {
-            field.confirm().await?;
-            Some(field)
+            let input = field.input().await?;
+            Some(OriginalField { field, input })
         }))
     }
 
@@ -225,7 +231,7 @@ fn focused_at_press(since_ms: i64, at: Duration, now_ms: i64) -> bool {
     timestamp != 0 && elapsed <= i32::MAX as u32 && i64::from(elapsed) < now_ms - since_ms
 }
 
-impl OriginalField {
+impl FieldRef {
     async fn call(&self, interface: &str, method: &str, args: Option<&Variant>) -> Option<Variant> {
         let field = self.0.upgrade()?;
         let request = field.bus.call_future(
@@ -243,7 +249,7 @@ impl OriginalField {
         request.await.ok()
     }
 
-    async fn confirm(&self) -> Option<Input> {
+    async fn input(&self) -> Option<Input> {
         let role = self
             .call(ACCESSIBLE, "GetRole", None)
             .await?
@@ -315,29 +321,55 @@ impl OriginalField {
             .then_some(())
     }
 
+    async fn start_paste(&self, size: usize) -> Option<InputHelper> {
+        // Обработчик клавиши вставки может сменить поле до передачи текста.
+        let actions = self.call(ACTION, "GetActions", None).await?.child_value(0);
+        let index = actions
+            .iter()
+            .position(|item| item.child_get::<String>(0) == "clipboard.paste")?;
+        let field = self.0.upgrade()?;
+        let args = [
+            size.to_string(),
+            field.owner.clone(),
+            field.path.clone(),
+            i32::try_from(index).ok()?.to_string(),
+        ];
+        InputHelper::start(include_str!("paste.py"), &args)
+    }
+}
+
+impl OriginalField {
+    async fn confirmed(&self) -> bool {
+        self.field.input().await == Some(self.input)
+    }
+
     async fn insert(self, text: &str, focus: &Focus) -> Option<InsertionAttempt> {
         let interfaces = self
+            .field
             .call(ACCESSIBLE, "GetInterfaces", None)
             .await?
             .child_get::<Vec<String>>(0);
-        let input = self.confirm().await?;
-        let cursor = if input == Input::Text
+        if !self.confirmed().await {
+            return None;
+        }
+        let cursor = if self.input == Input::Text
             && interfaces.iter().any(|name| name == TEXT)
             && interfaces.iter().any(|name| name == EDITABLE_TEXT)
         {
-            self.text_property("CaretOffset").await
+            self.field.text_property("CaretOffset").await
         } else {
             None
         };
-        if input == Input::Text {
-            self.accepts_text(text, cursor.is_none()).await?;
+        if self.input == Input::Text {
+            self.field.accepts_text(text, cursor.is_none()).await?;
         }
         if let Some(cursor) = cursor {
-            if self.confirm().await? != Input::Text {
+            if !self.confirmed().await {
                 return None;
             }
             let size = i32::try_from(text.len()).ok()?;
             let reply = self
+                .field
                 .call(
                     EDITABLE_TEXT,
                     "InsertText",
@@ -352,15 +384,15 @@ impl OriginalField {
                 Some((false,)) => {}
             }
         }
-        self.submit(text, input, focus).await
+        self.submit(text, focus).await
     }
 
-    async fn submit(&self, text: &str, input: Input, focus: &Focus) -> Option<InsertionAttempt> {
+    async fn submit(&self, text: &str, focus: &Focus) -> Option<InsertionAttempt> {
         let ibus = InputHelper::start(include_str!("ibus.py"), &[])?;
-        let terminal = match ibus.signal().await? {
-            HelperSignal::Unavailable => return self.paste(text, input, focus).await,
+        let ibus_terminal = match ibus.signal().await? {
+            HelperSignal::Unavailable => return self.paste(text, focus).await,
             HelperSignal::Terminal => true,
-            HelperSignal::Ready => input == Input::Terminal,
+            HelperSignal::Ready => false,
             HelperSignal::RestoreFailed => {
                 let _ = focus
                     .events
@@ -369,9 +401,10 @@ impl OriginalField {
             }
             _ => return None,
         };
-        let fits = input == Input::Terminal || self.accepts_text(text, true).await.is_some();
-        let payload = if fits && self.confirm().await == Some(input) {
-            content(text, terminal)
+        let fits =
+            self.input == Input::Terminal || self.field.accepts_text(text, true).await.is_some();
+        let payload = if fits && self.confirmed().await {
+            self.input.content(text, ibus_terminal)
         } else {
             None
         };
@@ -387,48 +420,29 @@ impl OriginalField {
         Some(InsertionAttempt::Complete(outcome))
     }
 
-    async fn paste(&self, text: &str, input: Input, focus: &Focus) -> Option<InsertionAttempt> {
+    async fn paste(&self, text: &str, focus: &Focus) -> Option<InsertionAttempt> {
+        let data = self.input.content(text, false)?;
         let clipboard = Clipboard::acquire().await?;
         focus.keyboard.wait_for_release().await?;
-        if self.confirm().await? != input {
+        if !self.confirmed().await {
             return None;
         }
-        let data = content(text, input == Input::Terminal)?;
-        let args = {
-            let index = self.paste_action().await?;
-            let field = self.0.upgrade()?;
-            [
-                data.len().to_string(),
-                field.owner.clone(),
-                field.path.clone(),
-                index.to_string(),
-            ]
-        };
-        let paste = InputHelper::start(include_str!("paste.py"), &args)?;
+        let paste = self.field.start_paste(data.len()).await?;
         if paste.signal().await? != HelperSignal::Ready {
             return None;
         }
-        if input == Input::Text {
-            self.accepts_text(text, true).await?;
+        if self.input == Input::Text {
+            self.field.accepts_text(text, true).await?;
         }
-        if self.confirm().await? != input || !focus.keyboard.released() {
+        if !self.confirmed().await || !focus.keyboard.released() {
             return None;
         }
         paste.send(data).await?;
         let authorized = paste.signal().await == Some(HelperSignal::Offered)
-            && self.confirm().await == Some(input)
+            && self.confirmed().await
             && focus.keyboard.released()
             && paste.authorize_paste().await;
         Some(focus.monitor_paste(clipboard, paste, authorized).await)
-    }
-
-    async fn paste_action(&self) -> Option<i32> {
-        // Обработчик клавиши вставки может сменить поле до передачи текста.
-        let actions = self.call(ACTION, "GetActions", None).await?.child_value(0);
-        let index = actions
-            .iter()
-            .position(|item| item.child_get::<String>(0) == "clipboard.paste")?;
-        i32::try_from(index).ok()
     }
 }
 
@@ -437,17 +451,18 @@ fn html_existing_capacity(maxlength: usize, text: &str) -> Option<usize> {
     Some(maxlength.checked_sub(text.encode_utf16().count())? / 2)
 }
 
-fn content(text: &str, terminal: bool) -> Option<glib::Bytes> {
-    let bytes = if terminal {
-        glib::Bytes::from_owned(terminal_line(text))
-    } else {
-        glib::Bytes::from(text.as_bytes())
-    };
-    (!bytes.is_empty()).then_some(bytes)
-}
-
 impl Input {
+    fn content(self, text: &str, ibus_terminal: bool) -> Option<glib::Bytes> {
+        let bytes = match (self, ibus_terminal) {
+            (Self::Panel, false) => return None,
+            (Self::Text, false) => glib::Bytes::from(text.as_bytes()),
+            (Self::Terminal, _) | (_, true) => glib::Bytes::from_owned(terminal_line(text)),
+        };
+        (!bytes.is_empty()).then_some(bytes)
+    }
+
     fn from_atspi(role: u32, state: &[u32]) -> Option<Self> {
+        const PANEL: u32 = 39;
         const PASSWORD: u32 = 40;
         const SPIN_BUTTON: u32 = 52;
         const TERMINAL: u32 = 60;
@@ -467,6 +482,7 @@ impl Input {
             // У обычного и скрытого GtkEntry одинаковые роль Text и состояния.
             TEXT_ROLE if flags & (SINGLE_LINE | MULTI_LINE) == 0 => None,
             _ if flags & EDITABLE != 0 => Some(Self::Text),
+            PANEL => Some(Self::Panel),
             _ => None,
         }
     }
@@ -536,6 +552,16 @@ fn web_editors_must_be_focused_editable_and_distinct_from_passwords() {
     assert_eq!(Input::from_atspi(61, &[focused | editable]), None);
     assert_eq!(Input::from_atspi(79, &[focused | single]), None);
     assert_eq!(Input::from_atspi(85, &[editable | multi]), None);
+}
+
+#[test]
+fn a_focused_panel_requires_terminal_confirmation_from_ibus() {
+    let panel = Input::from_atspi(39, &[1 << 12]).unwrap();
+    assert!(panel.content("hello", false).is_none());
+    assert_eq!(
+        panel.content("hello\nworld", true).unwrap().as_ref(),
+        b"hello world"
+    );
 }
 
 #[test]

@@ -511,6 +511,7 @@ pub fn progress(name: &str, percent: u8) -> Text {
 
 pub const START: Text = tr("Начать запись", "Start recording");
 pub const NEW_RECORDING: Text = tr("Новая запись", "New recording");
+pub const DELETE_RESULT: Text = tr("Удалить текст", "Delete text");
 pub const COPY: Text = tr("Копировать", "Copy");
 pub const COPIED: Text = tr("Скопировано", "Copied");
 

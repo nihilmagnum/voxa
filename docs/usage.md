@@ -19,7 +19,7 @@ On the floating panel, **✓** finishes the recording and **×** discards it. Th
 
 ### If the text doesn't appear
 
-When you need to paste manually, the panel offers **Copy text** for five seconds. You can still copy the result from the Voxa window until you start a new recording or quit.
+When you need to paste manually, the panel offers **Copy text** for five seconds. The result stays in the Voxa window until you start a new recording or quit. To delete it sooner, click the trash icon next to **Copy**. This leaves your clipboard unchanged.
 
 | What you see | What to do |
 | --- | --- |

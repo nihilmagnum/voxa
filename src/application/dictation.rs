@@ -29,6 +29,7 @@ pub enum Event {
     Processed(Result<ResultText, Failure>),
     RestoreFailed(RestoreFailure),
     Copy,
+    DeleteResult,
 }
 
 pub enum RestoreFailure {
@@ -89,6 +90,7 @@ pub trait View {
     fn interrupted(&self);
     fn processing(&self, stage: ProcessingStage);
     fn show_result(&self, result: &ResultText, outcome: InsertionOutcome);
+    fn result_deleted(&self);
     fn restore_failed(&self, failure: RestoreFailure);
     fn failure(&self, failure: Failure);
     fn copy(&self, text: &str) -> async_channel::Receiver<bool>;
@@ -241,6 +243,10 @@ impl<R: Recorder, I: Insertion, V: View> DictationService<R, I, V> {
             }
             Event::Processed(Err(failure)) => self.failed(failure),
             Event::RestoreFailed(failure) => self.view.restore_failed(failure),
+            Event::DeleteResult => {
+                let action = self.session.delete_result();
+                self.apply(action);
+            }
             Event::Copy => {
                 if self.pending_copy.is_none()
                     && let Some(result) = self.session.result()
@@ -274,6 +280,11 @@ impl<R: Recorder, I: Insertion, V: View> DictationService<R, I, V> {
             Action::Cancelled => {
                 self.ending = None;
                 self.view.cancelled();
+            }
+            Action::ResultDeleted => {
+                self.pending_copy = None;
+                self.pending_paste = None;
+                self.view.result_deleted();
             }
             Action::Finish => self.ending = Some(self.recorder.wait_for_ending()),
             Action::Ignore => {}

@@ -1,6 +1,6 @@
 use super::{
     locale::{Locale, Localized},
-    text::{self, Text},
+    text,
 };
 use gtk::{glib, prelude::*};
 use std::{
@@ -344,8 +344,8 @@ impl DictionaryEditor {
         row.append(&stack);
         let tools = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         let locale = &self.locale;
-        let edit = icon_button(locale, "document-edit-symbolic", text::EDIT);
-        let trash = icon_button(locale, "user-trash-symbolic", text::DELETE);
+        let edit = locale.icon_button("document-edit-symbolic", text::EDIT);
+        let trash = locale.icon_button("user-trash-symbolic", text::DELETE);
         trash.add_css_class("trash");
         tools.append(&edit);
         tools.append(&trash);
@@ -386,13 +386,6 @@ fn field_label(label: gtk::Label) -> gtk::Label {
     label.set_xalign(0.);
     label.add_css_class("word-label");
     label
-}
-
-fn icon_button(locale: &Locale, icon: &str, title: Text) -> gtk::Button {
-    let button = gtk::Button::from_icon_name(icon);
-    button.add_css_class("flat");
-    locale.bind(&button, "tooltip-text", title);
-    button
 }
 
 fn remove_children(container: &gtk::Box) {

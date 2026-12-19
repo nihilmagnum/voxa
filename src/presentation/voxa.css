@@ -190,9 +190,9 @@ window.voxa {
 }
 .voxa .empty-words { padding: 28px 8px; color: @muted; }
 .voxa .word-row { padding: 10px 12px 10px 18px; min-height: 40px; }
-.voxa .word-row button.flat { color: @muted; border-radius: 9px; }
+.voxa .word-row button.flat, .voxa button.trash { color: @muted; border-radius: 9px; }
 .voxa .word-row button.flat:hover { color: @jade; background: alpha(@jade, 0.10); }
-.voxa .word-row button.trash:hover { color: @coral; background: alpha(@coral, 0.10); }
+.voxa button.flat.trash:hover { color: @coral; background: alpha(@coral, 0.10); }
 .voxa .result {
   font-size: 1.13em;
   margin: 16px 18px;
