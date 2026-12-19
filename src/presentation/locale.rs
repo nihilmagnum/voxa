@@ -111,6 +111,13 @@ impl Locale {
         button
     }
 
+    pub fn icon_button(&self, icon: &str, title: Text) -> gtk::Button {
+        let button = gtk::Button::from_icon_name(icon);
+        button.add_css_class("flat");
+        self.bind(&button, "tooltip-text", title);
+        button
+    }
+
     pub fn dynamic<T: IsA<glib::Object>>(&self, widget: T, property: &'static str) -> Localized<T> {
         Localized {
             widget,

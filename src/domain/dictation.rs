@@ -55,6 +55,7 @@ pub enum Action {
     Connecting,
     Recording { interrupted: bool },
     Cancelled,
+    ResultDeleted,
     Finish,
     Ignore,
 }
@@ -220,5 +221,13 @@ impl<R, F> Dictation<R, F> {
 
     pub fn result(&self) -> Option<&ResultText> {
         self.result.as_ref()
+    }
+
+    pub fn delete_result(&mut self) -> Action {
+        if matches!(self.state, State::Idle) && self.result.take().is_some() {
+            Action::ResultDeleted
+        } else {
+            Action::Ignore
+        }
     }
 }

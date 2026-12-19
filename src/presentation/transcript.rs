@@ -37,6 +37,9 @@ impl Transcript {
         transcript.append(&scroll);
         let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         actions.add_css_class("transcript-actions");
+        let result_actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        result_actions.set_halign(gtk::Align::End);
+        result_actions.set_hexpand(true);
         if let Some(finish) = finish {
             let start = super::button(
                 "audio-input-microphone-symbolic",
@@ -47,12 +50,21 @@ impl Transcript {
             start.connect_clicked(move |_| {
                 let _ = start_events.try_send(Event::StartManually);
             });
-            finish
-                .bind_property("visible", &start, "visible")
-                .invert_boolean()
-                .sync_create()
-                .build();
+            let delete = locale.icon_button("user-trash-symbolic", text::DELETE_RESULT);
+            delete.add_css_class("trash");
+            let delete_events = events.clone();
+            delete.connect_clicked(move |_| {
+                let _ = delete_events.try_send(Event::DeleteResult);
+            });
+            for button in [&start, &delete] {
+                finish
+                    .bind_property("visible", button, "visible")
+                    .invert_boolean()
+                    .sync_create()
+                    .build();
+            }
             actions.append(&start);
+            result_actions.append(&delete);
         }
         let copy = locale.dynamic(gtk::Label::new(None), "label");
         copy.set(text::COPY);
@@ -60,9 +72,8 @@ impl Transcript {
         copy_button.connect_clicked(move |_| {
             let _ = events.try_send(Event::Copy);
         });
-        copy_button.set_halign(gtk::Align::End);
-        copy_button.set_hexpand(true);
-        actions.append(&copy_button);
+        result_actions.append(&copy_button);
+        actions.append(&result_actions);
         transcript.append(&actions);
         transcript.set_visible(false);
         panel.append(&transcript);

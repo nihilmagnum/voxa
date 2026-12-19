@@ -8,6 +8,7 @@ use super::{
     transcript::Transcript,
     waveform::waveform,
 };
+use futures_lite::future;
 use gtk::{glib, prelude::*};
 use std::rc::Rc;
 use voxa::{
@@ -365,6 +366,14 @@ impl View for Window {
         }
     }
 
+    fn result_deleted(&self) {
+        self.capsule.hide();
+        self.transcript.clear();
+        self.set_status(text::READY);
+        self.hint.set(text::START_HINT);
+        self.hint.widget.set_visible(true);
+    }
+
     fn restore_failed(&self, failure: RestoreFailure) {
         let warning = match failure {
             RestoreFailure::Clipboard => text::CLIPBOARD_RESTORE_FAILED,
@@ -398,7 +407,11 @@ impl View for Window {
         let text = text.to_owned();
         let (send, reply) = async_channel::bounded(1);
         glib::spawn_future_local(async move {
-            let Some(clipboard) = Clipboard::acquire().await else {
+            let cancelled = async {
+                send.closed().await;
+                None
+            };
+            let Some(clipboard) = future::or(cancelled, Clipboard::acquire()).await else {
                 return;
             };
             let success = if window.is_visible() && window.is_active() {
