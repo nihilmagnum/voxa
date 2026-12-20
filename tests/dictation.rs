@@ -4,8 +4,7 @@ use voxa::{
         Transcription, parse_dictionary, process_recording,
     },
     domain::{
-        Action, Capture, Dictation, Dictionary, EditFailure, EditMode, EditSettings, ResultText,
-        Shortcut,
+        Action, Capture, Dictation, Dictionary, EditFailure, EditSettings, ResultText, Shortcut,
     },
     infrastructure::{self, Audio, LocalModels, Recognizer, revise},
 };
@@ -243,7 +242,7 @@ fn spoken_request_is_text_and_the_latest_correction_wins() {
     let result = edit(
         "Напиши Диме, что в пятницу, ой, в четверг будет релиз.",
         "",
-        |raw| revise(&DEFAULT_EDITOR.into(), EditMode::Gentle, raw).ok(),
+        |raw| revise(&DEFAULT_EDITOR.into(), &EditSettings::default(), raw).ok(),
     );
     assert_eq!(result.text(), "Напиши Диме, что в четверг будет релиз.");
 }

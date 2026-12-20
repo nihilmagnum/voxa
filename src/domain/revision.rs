@@ -12,31 +12,64 @@ pub enum EditMode {
     #[default]
     Gentle,
     Concise,
+    Custom,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EditSettings {
     mode: EditMode,
     validate: bool,
+    custom_prompt: String,
 }
 
 impl EditSettings {
-    pub fn new(mode: EditMode, validate: bool) -> Self {
-        Self { mode, validate }
+    pub(crate) fn new(mode: EditMode, validate: bool, custom_prompt: String) -> Option<Self> {
+        if mode == EditMode::Custom && custom_prompt.trim().is_empty() {
+            return None;
+        }
+        Some(Self {
+            mode,
+            validate,
+            custom_prompt,
+        })
     }
 
     pub fn mode(&self) -> EditMode {
         self.mode
     }
 
-    pub fn validation_enabled(&self) -> bool {
+    pub fn builtin_validation_enabled(&self) -> bool {
         self.validate
+    }
+
+    pub fn custom_prompt(&self) -> &str {
+        &self.custom_prompt
+    }
+
+    pub fn with_mode(self, mode: EditMode) -> Option<Self> {
+        Self::new(mode, self.validate, self.custom_prompt)
+    }
+
+    pub fn with_custom_prompt(self, prompt: String) -> Option<Self> {
+        Self::new(EditMode::Custom, self.validate, prompt)
+    }
+
+    pub fn with_validation(self, validate: bool) -> Self {
+        Self { validate, ..self }
+    }
+
+    fn should_validate(&self) -> bool {
+        self.mode != EditMode::Custom && self.validate
     }
 }
 
 impl Default for EditSettings {
     fn default() -> Self {
-        Self::new(EditMode::default(), true)
+        Self {
+            mode: EditMode::default(),
+            validate: true,
+            custom_prompt: String::new(),
+        }
     }
 }
 
@@ -76,7 +109,7 @@ impl ResultText {
         raw: String,
         edited: Result<String, EditFailure>,
         dictionary: &Dictionary,
-        editing: EditSettings,
+        editing: &EditSettings,
     ) -> Self {
         let original = || Self::without_revision(&raw, dictionary);
         let candidate = match edited {
@@ -86,7 +119,7 @@ impl ResultText {
             Ok(text) => dictionary.apply(&text),
             Err(failure) => return original().with_edit_failure(failure),
         };
-        if editing.validate {
+        if editing.should_validate() {
             let original = original();
             if !editing.mode.accepts(original.text(), &candidate) {
                 return original.with_edit_failure(EditFailure::Rejected);

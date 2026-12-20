@@ -185,12 +185,12 @@ fn process(
         &job.dictionary,
         |terms| recognizer.recognize_with_progress(job.audio, terms, recognition, &progress),
         &postprocessing,
-        |editor, mode, text| {
+        |editor, editing, text| {
             let characters = text.chars().count();
             let estimate = pace.estimate(editor, characters);
             let _ = events.try_send(Event::Processing(ProcessingStage::Editing { estimate }));
             let start = Instant::now();
-            let result = revise(editor, mode, text);
+            let result = revise(editor, editing, text);
             if result.is_ok() {
                 pace.observe(editor, characters, start.elapsed());
             }
