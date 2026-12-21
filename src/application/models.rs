@@ -10,8 +10,10 @@ use std::{
     cell::{Cell, RefCell},
     cmp::Reverse,
     collections::HashSet,
+    num::NonZeroU16,
     sync::Arc,
     thread,
+    time::Duration,
 };
 
 pub const DEFAULT_EDITOR: &str = "qwen3.5:9b";
@@ -52,6 +54,17 @@ impl From<&str> for Editor {
 }
 
 impl Editor {
+    pub(crate) fn edit_timeout(&self, editing: &EditSettings) -> Duration {
+        let seconds = match editing.timeout_secs() {
+            Some(seconds) => seconds.get(),
+            None => match self {
+                Self::Ollama(_) => 180,
+                Self::Cloud { .. } | Self::Compatible(_) => 90,
+            },
+        };
+        Duration::from_secs(seconds.into())
+    }
+
     pub fn provider(&self) -> Option<CloudProvider> {
         match self {
             Self::Ollama(_) | Self::Compatible(_) => None,
@@ -98,6 +111,8 @@ struct SavedEditSettings {
     validate_edits: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     custom_prompt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    edit_timeout_secs: Option<NonZeroU16>,
 }
 
 fn default_edit_validation() -> bool {
@@ -113,6 +128,7 @@ impl SavedEditSettings {
             edit_mode: editing.mode(),
             validate_edits: editing.builtin_validation_enabled(),
             custom_prompt: editing.custom_prompt().to_owned(),
+            edit_timeout_secs: editing.timeout_secs(),
         }
         .serialize(serializer)
     }
@@ -121,8 +137,13 @@ impl SavedEditSettings {
         deserializer: D,
     ) -> Result<EditSettings, D::Error> {
         let saved: Self = Deserialize::deserialize(deserializer)?;
-        EditSettings::new(saved.edit_mode, saved.validate_edits, saved.custom_prompt)
-            .ok_or_else(|| serde::de::Error::custom("Missing custom editing prompt"))
+        EditSettings::new(
+            saved.edit_mode,
+            saved.validate_edits,
+            saved.custom_prompt,
+            saved.edit_timeout_secs,
+        )
+        .ok_or_else(|| serde::de::Error::custom("Missing custom editing prompt"))
     }
 }
 
@@ -163,6 +184,10 @@ impl ModelSettings {
 
     pub fn editor(&self) -> &Editor {
         &self.editor
+    }
+
+    pub fn edit_timeout(&self) -> Duration {
+        self.editor.edit_timeout(&self.editing)
     }
 
     pub fn enabled_editor(&self) -> Option<&Editor> {
@@ -356,6 +381,7 @@ pub enum ModelError {
 #[derive(Debug, PartialEq, Eq)]
 pub enum CloudError {
     Keyring,
+    Timeout,
     Access,
     Limit,
     Unavailable,
@@ -516,6 +542,12 @@ impl ModelService {
     pub fn set_edit_validation(&self, enabled: bool) -> Result<(), ModelError> {
         let mut settings = self.settings().ok_or(ModelError::Settings)?;
         settings.editing = settings.editing.with_validation(enabled);
+        self.save(settings)
+    }
+
+    pub fn set_edit_timeout(&self, seconds: NonZeroU16) -> Result<(), ModelError> {
+        let mut settings = self.settings().ok_or(ModelError::Settings)?;
+        settings.editing = settings.editing.with_timeout(seconds);
         self.save(settings)
     }
 
@@ -841,15 +873,20 @@ mod tests {
         };
         let models = ModelService::open(store, TestKeys::default(), None);
         let first = models.begin_dictation().unwrap();
+        models
+            .set_edit_timeout(NonZeroU16::new(8).unwrap())
+            .unwrap();
         models.set_edit_mode(EditMode::Concise).unwrap();
         models.set_edit_validation(false).unwrap();
         let saved = serde_json::to_string(&models.settings().unwrap()).unwrap();
         let restored: ModelSettings = serde_json::from_str(&saved).unwrap();
         assert_eq!(restored.editing.mode(), EditMode::Concise);
         assert!(!restored.editing.builtin_validation_enabled());
+        assert_eq!(restored.edit_timeout(), Duration::from_secs(8));
         assert!(matches!(
             first.postprocessing,
-            Postprocessing::Enabled { editing, .. } if editing == EditSettings::default()
+            Postprocessing::Enabled { editor, editing } if editing == EditSettings::default()
+                && editor.edit_timeout(&editing) == Duration::from_secs(180)
         ));
         assert!(matches!(
             models.begin_dictation().unwrap().postprocessing,

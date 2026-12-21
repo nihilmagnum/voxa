@@ -1,7 +1,7 @@
-use super::{Auth, Client, CloudError, Message, credentials, edited_text};
+use super::{Auth, Client, CloudError, EditRequest, Message, credentials, edited_text};
 use crate::application::{ApiBase, CompatibleEditor, KeyAccount, ServerModelId};
 use serde::{Deserialize, Serialize};
-use std::cmp::Reverse;
+use std::{cmp::Reverse, time::Instant};
 
 pub struct Connection {
     base_url: ApiBase,
@@ -25,7 +25,10 @@ impl Connection {
     }
 
     pub fn models(&self) -> Result<Vec<ServerModelId>, CloudError> {
-        let mut models = self.client()?.model_page(&self.url("models"), None)?.data;
+        let mut models = self
+            .client(None)?
+            .model_page(&self.url("models"), None)?
+            .data;
         models.sort_by_key(|model| Reverse(model.created));
         let models: Vec<_> = models
             .into_iter()
@@ -37,12 +40,12 @@ impl Connection {
         Ok(models)
     }
 
-    fn client(&self) -> Result<Client, CloudError> {
+    fn client(&self, deadline: Option<Instant>) -> Result<Client, CloudError> {
         let auth = match &self.key {
             Key::Anonymous => Auth::Anonymous,
             Key::New(key) => Auth::bearer(key)?,
             Key::Saved(account) => {
-                let key = credentials::lookup(account)?.ok_or(CloudError::Access)?;
+                let key = credentials::lookup(account, deadline)?.ok_or(CloudError::Access)?;
                 Auth::bearer(&key)?
             }
         };
@@ -53,38 +56,35 @@ impl Connection {
         format!("{}/{path}", self.base_url.as_str())
     }
 
-    fn edit(&self, model: &str, instructions: &str, text: &str) -> Result<String, CloudError> {
+    fn edit(&self, model: &str, edit: &EditRequest<'_>) -> Result<String, CloudError> {
         let request = ChatRequest {
             model,
             messages: [
                 Message {
                     role: "system",
-                    content: instructions,
+                    content: edit.instructions,
                 },
                 Message {
                     role: "user",
-                    content: text,
+                    content: edit.text,
                 },
             ],
             stream: false,
         };
-        let reply: ChatReply = self
-            .client()?
-            .post(&self.url("chat/completions"), &request)?;
+        let reply: ChatReply = self.client(Some(edit.deadline))?.post(
+            &self.url("chat/completions"),
+            &request,
+            edit.remaining(),
+        )?;
         edited_text(reply.text())
     }
 }
 
-pub(crate) fn revise(
+pub(in crate::infrastructure) fn revise(
     server: &CompatibleEditor,
-    instructions: &str,
-    text: &str,
+    edit: &EditRequest<'_>,
 ) -> Result<String, CloudError> {
-    Connection::new(server.base_url.clone(), "", Some(server)).edit(
-        server.model.as_str(),
-        instructions,
-        text,
-    )
+    Connection::new(server.base_url.clone(), "", Some(server)).edit(server.model.as_str(), edit)
 }
 
 #[derive(Serialize)]

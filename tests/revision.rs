@@ -92,10 +92,12 @@ fn empty_and_failed_edits_keep_the_original_and_report_the_cause() {
         for (reply, cause) in [
             (Ok("   "), EditFailure::EmptyResponse),
             (Err(EditFailure::Local), EditFailure::Local),
+            (Err(EditFailure::Timeout), EditFailure::Timeout),
         ] {
             let fallback = process_edit(&dictionary, raw, &editing, reply);
             assert_eq!(fallback.text(), "Почему у меня Voxa работает через раз");
             assert_eq!(fallback.edit_failure(), Some(cause));
+            assert!(fallback.may_insert());
         }
     }
 }

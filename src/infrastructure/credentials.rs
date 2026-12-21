@@ -2,10 +2,12 @@ use crate::application::{
     ApiKeys, CloudError, CloudProvider, ConnectionError, KeyAccount, KeySlot,
 };
 use futures_lite::future::BoxedLocal;
-use gtk::gio;
+use gtk::{gio, glib};
 use std::{
     io::Write,
+    iter,
     process::{Command, Stdio},
+    time::Instant,
 };
 
 pub struct Keyring;
@@ -59,18 +61,46 @@ fn secret_tool(action: &str, account: &KeyAccount) -> Command {
     command
 }
 
-pub(super) fn lookup(account: &KeyAccount) -> Result<Option<String>, CloudError> {
-    let result = secret_tool("lookup", account)
-        .output()
-        .map_err(|_| CloudError::Keyring)?;
-    if !result.status.success() {
-        return if result.status.code() == Some(1) && result.stderr.is_empty() {
+pub(super) fn lookup(
+    account: &KeyAccount,
+    deadline: Option<Instant>,
+) -> Result<Option<String>, CloudError> {
+    let command = secret_tool("lookup", account);
+    let args: Vec<_> = iter::once(command.get_program())
+        .chain(command.get_args())
+        .collect();
+    let process = gio::Subprocess::newv(
+        &args,
+        gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_PIPE,
+    )
+    .map_err(|_| CloudError::Keyring)?;
+    let (stdout, stderr) = match deadline {
+        Some(deadline) => glib::MainContext::new().block_on(async {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let mut output = process.communicate_utf8_future(None);
+            match glib::future_with_timeout(remaining, &mut output).await {
+                Ok(result) => Ok(result),
+                Err(_) => {
+                    process.force_exit();
+                    let _ = output.await;
+                    Err(CloudError::Timeout)
+                }
+            }
+        })?,
+        None => process.communicate_utf8(None, gio::Cancellable::NONE),
+    }
+    .map_err(|_| CloudError::Keyring)?;
+    if !process.is_successful() {
+        return if process.has_exited()
+            && process.exit_status() == 1
+            && stderr.is_none_or(|s| s.is_empty())
+        {
             Ok(None)
         } else {
             Err(CloudError::Keyring)
         };
     }
-    let key = String::from_utf8(result.stdout).map_err(|_| CloudError::Keyring)?;
+    let key = stdout.ok_or(CloudError::Keyring)?;
     Ok(Some(key.trim().to_owned()))
 }
 
@@ -93,7 +123,7 @@ fn clear(account: &KeyAccount) -> Result<(), CloudError> {
     let output = secret_tool("clear", account)
         .output()
         .map_err(|_| CloudError::Keyring)?;
-    if !output.status.success() && lookup(account)?.is_some() {
+    if !output.status.success() && lookup(account, None)?.is_some() {
         return Err(CloudError::Keyring);
     }
     Ok(())

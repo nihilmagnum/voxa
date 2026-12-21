@@ -10,6 +10,7 @@ use super::{
 use gtk::{glib, prelude::*};
 use std::{
     cell::{Cell, RefCell},
+    num::NonZeroU16,
     rc::Rc,
 };
 use voxa::application::{
@@ -44,7 +45,7 @@ pub fn add_page(
     let speech = gtk::Box::new(gtk::Orientation::Vertical, 12);
     let speech_tab = tabs.add_named(&speech, Some("speech"));
     locale.bind(&speech_tab, "title", text::RECOGNITION);
-    let editors = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    let editors = gtk::Box::new(gtk::Orientation::Vertical, 8);
     let editors_tab = tabs.add_named(&editors, Some("editors"));
     locale.bind(&editors_tab, "title", text::POSTPROCESSING);
     let toggle = gtk::Box::new(gtk::Orientation::Horizontal, 10);
@@ -68,6 +69,7 @@ pub fn add_page(
         label: locale.dynamic(page.summary, "label"),
         title: locale.dynamic(title, "label"),
         enabled: enabled.clone(),
+        timeout: gtk::Adjustment::new(1., 1., f64::from(u16::MAX), 1., 10., 0.),
         location,
     };
     let disabled = locale.label(text::EDITING_DISABLED);
@@ -144,6 +146,7 @@ fn editing_options(
 ) -> gtk::Box {
     let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
     card.add_css_class("surface");
+    card.add_css_class("editing");
     let edit = locale.button(text::EDIT);
     edit.add_css_class("new-recording");
     let open = edit.clone();
@@ -180,6 +183,7 @@ fn editing_options(
         &buttons,
     ));
     card.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    let timeout = timeout_row(locale, summary);
     let validate = gtk::Switch::builder()
         .active(settings.builtin_validation_enabled())
         .build();
@@ -220,7 +224,55 @@ fn editing_options(
         .build();
     card.append(&validation);
     card.append(&prompt);
+    card.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    card.append(&timeout);
     card
+}
+
+fn timeout_row(locale: &Locale, summary: &Summary) -> gtk::Box {
+    let timeout = gtk::SpinButton::builder()
+        .adjustment(&summary.timeout)
+        .numeric(true)
+        .update_policy(gtk::SpinButtonUpdatePolicy::IfValid)
+        .snap_to_ticks(true)
+        .width_chars(5)
+        .build();
+    let service = summary.service.clone();
+    let summary = summary.clone();
+    let input = timeout.connect_changed(move |spin| {
+        let Ok(seconds) = spin.text().parse::<NonZeroU16>() else {
+            return;
+        };
+        if summary.service.set_edit_timeout(seconds).is_err() {
+            if let Some(settings) = summary.service.settings() {
+                spin.set_value(settings.edit_timeout().as_secs_f64());
+            }
+            summary.title.set(text::MODEL_SAVE_FAILED);
+            return;
+        }
+        summary.update();
+    });
+    timeout.connect_output(move |spin| {
+        // При подстановке лимита сервиса GTK тоже посылает changed.
+        let value = spin.value_as_int().to_string();
+        if spin.text() == value {
+            return glib::Propagation::Stop;
+        }
+        let saved = service.settings().map(|s| s.edit_timeout().as_secs_f64());
+        if saved != Some(spin.value()) {
+            return glib::Propagation::Proceed;
+        }
+        spin.block_signal(&input);
+        spin.set_text(&value);
+        spin.unblock_signal(&input);
+        glib::Propagation::Stop
+    });
+    row(
+        locale,
+        text::EDIT_TIMEOUT,
+        &locale.label(text::EDIT_TIMEOUT_HINT),
+        &timeout,
+    )
 }
 
 fn mode_buttons<T: Copy + Eq + Into<Text> + 'static, const N: usize>(
@@ -301,6 +353,7 @@ struct Summary {
     label: Localized<gtk::Label>,
     title: Localized<gtk::Label>,
     enabled: gtk::Switch,
+    timeout: gtk::Adjustment,
     location: gtk::Stack,
 }
 
@@ -332,6 +385,8 @@ impl Summary {
             .set(text::EDIT_TEXT.map(|label| format!("{label} · {source} · {name}")));
         let enabled = settings.enabled_editor().is_some();
         self.enabled.set_active(enabled);
+        self.timeout
+            .set_value(settings.edit_timeout().as_secs_f64());
         self.location
             .set_visible_child_name(if enabled { provider } else { "Ollama" });
         if let Some(badge) = self.location.child_by_name("compatible") {

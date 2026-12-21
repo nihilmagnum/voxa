@@ -60,7 +60,7 @@ pub(super) fn add_page(locale: &Locale, stack: &gtk::Stack, editors: &gtk::Box, 
     rows.set_valign(gtk::Align::Start);
     rows.add_css_class("surface");
     let scroll = super::super::settings_list(&rows);
-    scroll.set_min_content_height(90);
+    scroll.set_min_content_height(62);
     panel.append(&scroll);
     let retry = locale.button(text::RETRY_KEY_REMOVAL);
     editors.append(&retry);
