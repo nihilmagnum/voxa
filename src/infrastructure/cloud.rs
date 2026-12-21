@@ -1,6 +1,6 @@
 pub mod compatible;
 
-use super::credentials;
+use super::{credentials, editor::EditRequest};
 use crate::application::{ApiBase, CloudError, CloudProvider, KeyAccount::Provider};
 use serde::{Deserialize, Serialize};
 use std::{cmp::Reverse, time::Duration};
@@ -11,6 +11,7 @@ impl From<ureq::Error> for CloudError {
         match error {
             ureq::Error::StatusCode(401 | 403) => Self::Access,
             ureq::Error::StatusCode(429) => Self::Limit,
+            ureq::Error::Timeout(_) => Self::Timeout,
             _ => Self::Unavailable,
         }
     }
@@ -22,7 +23,7 @@ pub(super) fn models(
 ) -> Result<Option<Vec<String>>, CloudError> {
     let key = match key {
         Some(key) => key,
-        None => match credentials::lookup(&Provider(provider))? {
+        None => match credentials::lookup(&Provider(provider), None)? {
             Some(key) => key,
             None => return Ok(None),
         },
@@ -33,11 +34,11 @@ pub(super) fn models(
 pub(super) fn revise(
     provider: CloudProvider,
     model: &str,
-    instructions: &str,
-    text: &str,
+    edit: &EditRequest<'_>,
 ) -> Result<String, CloudError> {
-    let key = credentials::lookup(&Provider(provider))?.ok_or(CloudError::Access)?;
-    provider_client(provider, &key)?.edit(model, instructions, text)
+    let key =
+        credentials::lookup(&Provider(provider), Some(edit.deadline))?.ok_or(CloudError::Access)?;
+    provider_client(provider, &key)?.edit(model, edit)
 }
 
 fn edited_text(result: Option<String>) -> Result<String, CloudError> {
@@ -70,7 +71,7 @@ impl Auth {
 
 trait ProviderClient {
     fn models(&self) -> Result<Vec<String>, CloudError>;
-    fn edit(&self, model: &str, instructions: &str, text: &str) -> Result<String, CloudError>;
+    fn edit(&self, model: &str, edit: &EditRequest<'_>) -> Result<String, CloudError>;
 }
 
 fn provider_client(
@@ -128,16 +129,18 @@ impl ProviderClient for OpenAi {
         Ok(models.into_iter().map(|m| m.id).collect())
     }
 
-    fn edit(&self, model: &str, instructions: &str, text: &str) -> Result<String, CloudError> {
+    fn edit(&self, model: &str, edit: &EditRequest<'_>) -> Result<String, CloudError> {
         let request = ResponsesRequest {
             model,
-            instructions,
-            input: text,
+            instructions: edit.instructions,
+            input: edit.text,
             store: false,
         };
-        let reply: Response = self
-            .0
-            .post("https://api.openai.com/v1/responses", &request)?;
+        let reply: Response = self.0.post(
+            "https://api.openai.com/v1/responses",
+            &request,
+            edit.remaining(),
+        )?;
         edited_text(reply.text())
     }
 }
@@ -165,19 +168,21 @@ impl ProviderClient for Claude {
         Ok(models.into_iter().map(|m| m.id).collect())
     }
 
-    fn edit(&self, model: &str, instructions: &str, text: &str) -> Result<String, CloudError> {
+    fn edit(&self, model: &str, edit: &EditRequest<'_>) -> Result<String, CloudError> {
         let request = MessagesRequest {
             model,
-            system: instructions,
+            system: edit.instructions,
             messages: [Message {
                 role: "user",
-                content: text,
+                content: edit.text,
             }],
             max_tokens: 4096,
         };
-        let reply: ClaudeMessage = self
-            .0
-            .post("https://api.anthropic.com/v1/messages", &request)?;
+        let reply: ClaudeMessage = self.0.post(
+            "https://api.anthropic.com/v1/messages",
+            &request,
+            edit.remaining(),
+        )?;
         edited_text(reply.text())
     }
 }
@@ -243,11 +248,12 @@ impl Client {
         &self,
         url: &str,
         body: &impl Serialize,
+        timeout: Duration,
     ) -> Result<T, CloudError> {
         let mut reply = self
             .authenticate(self.agent.post(url))
             .config()
-            .timeout_global(Some(Duration::from_secs(90)))
+            .timeout_global(Some(timeout))
             .build()
             .send_json(body)?;
         if !reply.status().is_success() {

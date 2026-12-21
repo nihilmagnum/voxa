@@ -80,7 +80,9 @@ Under **Models → Post-processing**, turn on **Text editing** and choose a mode
 
 **Check edits** applies to **Gentle** and **Concise** and is on by default. Voxa compares the edit with the transcript and rejects unexpected changes. Turn it off to accept edits even if the model changes the meaning, a name or a number. Automatic insertion still works.
 
-If the model is unavailable or returns an empty response, Voxa uses the original transcript with dictionary substitutions. The same applies if Voxa rejects the edit. The Voxa window shows the reason. Voxa won't send your text to another service if editing fails.
+Set **Editing timeout (s)** to the number of seconds Voxa should wait after speech recognition finishes. The default is 180 seconds for local Ollama and 90 seconds for other services. Your setting applies to all modes and services starting with the next dictation.
+
+If editing times out, the model is unavailable or the response is empty, Voxa uses the original transcript with dictionary substitutions. The same applies if Voxa rejects the edit. Automatic insertion still works. The Voxa window shows the reason. Voxa won't send your text to another service if editing fails.
 
 ### On this computer
 

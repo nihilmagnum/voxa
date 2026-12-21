@@ -150,24 +150,25 @@ impl Details {
     }
 }
 
+pub(super) const SHOW_TIMEOUT: Duration = Duration::from_secs(5);
+
 pub(super) fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .proxy(None)
         .max_redirects(0)
         .timeout_connect(Some(Duration::from_secs(3)))
-        .timeout_per_read(Some(Duration::from_secs(180)))
         .build()
         .new_agent()
 }
 
-pub(super) fn editor(agent: &ureq::Agent, model: &str) -> Option<Details> {
+pub(super) fn editor(agent: &ureq::Agent, model: &str, timeout: Duration) -> Option<Details> {
     if model.ends_with(":cloud") || model.ends_with("-cloud") {
         return None;
     }
     let details: Details = agent
         .post("http://127.0.0.1:11434/api/show")
         .config()
-        .timeout_global(Some(Duration::from_secs(5)))
+        .timeout_global(Some(timeout))
         .build()
         .send_json(serde_json::json!({"model": model}))
         .ok()?
@@ -198,7 +199,7 @@ pub(super) fn list(preview: &dyn Fn(Vec<Model>)) -> ModelCatalog {
     };
     let mut models = Vec::new();
     for tag in &tags.models {
-        if tag.details.local() && editor(&agent, &tag.name).is_some() {
+        if tag.details.local() && editor(&agent, &tag.name, SHOW_TIMEOUT).is_some() {
             models.push(Model {
                 id: ModelId::Editor(tag.name.clone()),
                 bytes: tag.size,
@@ -258,10 +259,13 @@ pub(super) fn pull(
     }
     let mut response = agent()
         .post("http://127.0.0.1:11434/api/pull")
+        .config()
+        .timeout_per_read(Some(Duration::from_secs(180)))
+        .build()
         .send_json(serde_json::json!({"model": model, "stream": true}))
         .map_err(|_| ModelError::Download)?;
     read_pull(BufReader::new(response.body_mut().as_reader()), progress)?;
-    editor(&agent(), model).ok_or(ModelError::Incompatible)?;
+    editor(&agent(), model, SHOW_TIMEOUT).ok_or(ModelError::Incompatible)?;
     Ok(())
 }
 

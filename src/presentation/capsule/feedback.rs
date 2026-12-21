@@ -25,6 +25,7 @@ impl Feedback {
             Some(text::CHECK_END)
         } else {
             result.edit_failure().map(|failure| match failure {
+                EditFailure::Timeout => text::PANEL_EDIT_TIMEOUT,
                 EditFailure::EmptyResponse => text::PANEL_EMPTY_RESPONSE,
                 EditFailure::Rejected => text::PANEL_EDIT_REJECTED,
                 EditFailure::KeyChange => text::PANEL_EDIT_SKIPPED,

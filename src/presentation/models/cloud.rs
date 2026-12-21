@@ -215,7 +215,7 @@ impl CloudPage {
                         CloudError::Keyring => text::KEYRING_FAILED,
                         CloudError::Access => text::KEY_REJECTED,
                         CloudError::Limit => text::API_LIMIT,
-                        CloudError::Unavailable => text::API_UNAVAILABLE,
+                        CloudError::Unavailable | CloudError::Timeout => text::API_UNAVAILABLE,
                         CloudError::NoModels => text::NO_CLOUD_MODELS,
                         CloudError::Superseded => text::KEY_CHANGE_CANCELLED,
                     });

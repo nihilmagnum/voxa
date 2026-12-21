@@ -350,6 +350,7 @@ impl View for Window {
         if let Some(failure) = result.edit_failure() {
             self.hint.set(match failure {
                 EditFailure::Local => text::REVISION_FAILED,
+                EditFailure::Timeout => text::EDIT_TIMED_OUT,
                 EditFailure::EmptyResponse => text::EMPTY_EDIT_RESPONSE,
                 EditFailure::Rejected => text::EDIT_REJECTED,
                 EditFailure::Cloud => text::CLOUD_FAILED,

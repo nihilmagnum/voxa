@@ -250,6 +250,16 @@ window.voxa {
 }
 .voxa .model-row { padding: 0 14px; min-height: 54px; font-weight: 550; }
 .voxa .option-row { padding: 10px 14px; }
+.voxa .editing .option-row { padding: 6px 14px; }
+.voxa .option-row spinbutton {
+  border: 1px solid alpha(@ink, 0.16);
+  border-radius: 9px;
+  background: mix(@card, @ink, 0.04);
+  color: @ink;
+}
+.voxa .option-row spinbutton:focus-within { border-color: @jade; }
+.voxa .option-row spinbutton button { color: @jade; border-color: @line; }
+.voxa .option-row spinbutton button:hover { background: alpha(@jade, 0.1); }
 .voxa .option-row .caption { font-size: 0.86em; }
 .voxa .option-row button.new-recording { min-height: 34px; }
 .voxa .model-row button { min-width: 90px; min-height: 34px; padding: 0 10px; }

@@ -2,7 +2,7 @@ mod concise;
 
 use super::Dictionary;
 use regex::Regex;
-use std::sync::LazyLock;
+use std::{num::NonZeroU16, sync::LazyLock};
 
 pub(crate) const CORRECTIONS: &[&[&str]] = &[&["ой"], &["точнее"], &["sorry"], &["i", "mean"]];
 pub(crate) const FILLERS: &[&str] = &["ну", "э", "эм", "ээ", "um", "uh"];
@@ -20,10 +20,16 @@ pub struct EditSettings {
     mode: EditMode,
     validate: bool,
     custom_prompt: String,
+    timeout_secs: Option<NonZeroU16>,
 }
 
 impl EditSettings {
-    pub(crate) fn new(mode: EditMode, validate: bool, custom_prompt: String) -> Option<Self> {
+    pub(crate) fn new(
+        mode: EditMode,
+        validate: bool,
+        custom_prompt: String,
+        timeout_secs: Option<NonZeroU16>,
+    ) -> Option<Self> {
         if mode == EditMode::Custom && custom_prompt.trim().is_empty() {
             return None;
         }
@@ -31,6 +37,7 @@ impl EditSettings {
             mode,
             validate,
             custom_prompt,
+            timeout_secs,
         })
     }
 
@@ -46,16 +53,27 @@ impl EditSettings {
         &self.custom_prompt
     }
 
+    pub(crate) fn timeout_secs(&self) -> Option<NonZeroU16> {
+        self.timeout_secs
+    }
+
     pub fn with_mode(self, mode: EditMode) -> Option<Self> {
-        Self::new(mode, self.validate, self.custom_prompt)
+        Self::new(mode, self.validate, self.custom_prompt, self.timeout_secs)
     }
 
     pub fn with_custom_prompt(self, prompt: String) -> Option<Self> {
-        Self::new(EditMode::Custom, self.validate, prompt)
+        Self::new(EditMode::Custom, self.validate, prompt, self.timeout_secs)
     }
 
     pub fn with_validation(self, validate: bool) -> Self {
         Self { validate, ..self }
+    }
+
+    pub fn with_timeout(self, seconds: NonZeroU16) -> Self {
+        Self {
+            timeout_secs: Some(seconds),
+            ..self
+        }
     }
 
     fn should_validate(&self) -> bool {
@@ -69,6 +87,7 @@ impl Default for EditSettings {
             mode: EditMode::default(),
             validate: true,
             custom_prompt: String::new(),
+            timeout_secs: None,
         }
     }
 }
@@ -76,6 +95,7 @@ impl Default for EditSettings {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditFailure {
     Local,
+    Timeout,
     EmptyResponse,
     Rejected,
     Cloud,

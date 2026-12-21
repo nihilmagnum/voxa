@@ -107,6 +107,7 @@ pub const PANEL_COPY: Text = tr("Скопировать текст", "Copy text"
 pub const PANEL_COPYING: Text = tr("Копирование…", "Copying…");
 pub const PANEL_COPY_FAILED: Text = tr("Скопируйте в окне Voxa", "Copy in the Voxa window");
 pub const PANEL_EDIT_FAILED: Text = tr("Правка недоступна", "Editing unavailable");
+pub const PANEL_EDIT_TIMEOUT: Text = tr("Время правки истекло", "Editing timed out");
 pub const PANEL_EMPTY_RESPONSE: Text = tr("Пустой ответ", "Empty response");
 pub const PANEL_EDIT_REJECTED: Text = tr("Правка отклонена", "Edit rejected");
 pub const PANEL_EDIT_SKIPPED: Text = tr("Правка пропущена", "Editing skipped");
@@ -124,6 +125,10 @@ pub const ORIGINAL: Text = tr("Исходная расшифровка", "Origin
 pub const REVISION_FAILED: Text = tr(
     "Правка недоступна. Использована исходная расшифровка.",
     "Editing is unavailable. Used the original transcript.",
+);
+pub const EDIT_TIMED_OUT: Text = tr(
+    "Время правки истекло. Использована исходная расшифровка.",
+    "Editing timed out. Used the original transcript.",
 );
 pub const EMPTY_EDIT_RESPONSE: Text = tr(
     "Модель вернула пустой ответ. Использована исходная расшифровка.",
@@ -314,6 +319,11 @@ pub const VALIDATE_EDITS: Text = tr("Проверять правки", "Check ed
 pub const VALIDATE_EDITS_HINT: Text = tr(
     "Без проверки Voxa примет даже правки с другим смыслом.",
     "When off, Voxa accepts edits even if they change the meaning.",
+);
+pub const EDIT_TIMEOUT: Text = tr("Время на правку, с", "Editing timeout (s)");
+pub const EDIT_TIMEOUT_HINT: Text = tr(
+    "Если модель не успеет, останется исходный текст.",
+    "If editing times out, Voxa uses the original transcript.",
 );
 pub fn cloud_edit(provider: &str) -> Text {
     tr("Правка", "Editing").map(|label| format!("{label} · {provider}"))
