@@ -16,7 +16,7 @@ fn main() {
     let executable = env::current_exe().unwrap();
     let executable = match plan.weights {
         SpeechWeights::Whisper(_) => executable,
-        SpeechWeights::GigaAm(_) => executable.parent().unwrap().with_file_name("voxa"),
+        SpeechWeights::Gguf(_) => executable.parent().unwrap().with_file_name("voxa"),
     };
     let mut recognizer = Recognizer::load(plan.weights, executable).unwrap();
     let dictionary = parse_dictionary(&env::var("VOXA_TERMS").unwrap_or_default());

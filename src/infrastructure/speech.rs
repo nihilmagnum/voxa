@@ -5,7 +5,7 @@ use whisper_rs::{
 
 #[cfg(feature = "vulkan")]
 use super::worker::Worker;
-use super::{Audio, gigaam::GigaAm};
+use super::{Audio, gguf::Gguf};
 use crate::{
     application::{Failure, RecognitionSettings, SearchMode, SpeechWeights, Transcription},
     domain::Dictionary,
@@ -21,7 +21,7 @@ enum Backend {
     #[cfg(feature = "vulkan")]
     WhisperGpu(Worker),
     WhisperCpu(Decoder),
-    GigaAm(Box<GigaAm>),
+    Gguf(Box<Gguf>),
 }
 
 impl Recognizer {
@@ -42,9 +42,7 @@ impl Recognizer {
                 }
                 Self::cpu(path).map_err(|_| Failure::Model)?
             }
-            SpeechWeights::GigaAm(path) => {
-                Backend::GigaAm(Box::new(GigaAm::load(executable, path)?))
-            }
+            SpeechWeights::Gguf(path) => Backend::Gguf(Box::new(Gguf::load(executable, path)?)),
         };
         Ok(Self { weights, backend })
     }
@@ -93,7 +91,7 @@ impl Recognizer {
                 .create_state()
                 .and_then(|state| decoder.decode(state, audio, &context(), settings, progress))
                 .map_err(|_| Failure::Recognition),
-            Backend::GigaAm(model) => model.recognize(audio, settings.vad, progress),
+            Backend::Gguf(model) => model.recognize(audio, settings.vad, progress),
         }
     }
 

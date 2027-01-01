@@ -1,5 +1,6 @@
 mod cloud;
 mod compatible;
+mod languages;
 mod prompt;
 mod recognition;
 
@@ -14,8 +15,8 @@ use std::{
     rc::Rc,
 };
 use voxa::application::{
-    CatalogState, CloudProvider, Download, DownloadTarget, Editor, Model, ModelCatalog, ModelError,
-    ModelId, ModelKind, ModelService, SpeechModel,
+    CatalogState, CloudProvider, Download, DownloadTarget, Editor, LanguageCode, Model,
+    ModelCatalog, ModelError, ModelId, ModelKind, ModelService, SpeechModel,
 };
 use voxa::domain::{EditMode, EditSettings};
 
@@ -465,7 +466,11 @@ impl ModelList {
         status.append(&cancel);
         panel.append(&status);
         let search = gtk::SearchEntry::builder().visible(false).build();
-        locale.bind(&search, "placeholder-text", text::SEARCH);
+        let placeholder = match kind {
+            ModelKind::Speech => text::SEARCH_SPEECH,
+            ModelKind::Editor => text::SEARCH,
+        };
+        locale.bind(&search, "placeholder-text", placeholder);
         panel.append(&search);
         let rows = gtk::Box::new(gtk::Orientation::Vertical, 0);
         rows.set_valign(gtk::Align::Start);
@@ -564,7 +569,6 @@ impl ModelList {
             CatalogState::OllamaUnavailable => text::OLLAMA_ERROR,
             CatalogState::Updating => text::UPDATING,
             CatalogState::Cached => text::CACHED,
-            CatalogState::Unavailable if self.kind == ModelKind::Speech => text::WHISPER_OFFLINE,
             CatalogState::Unavailable if catalog.models.is_empty() => text::CATALOG_EMPTY,
             CatalogState::Unavailable => text::INSTALLED_ONLY,
             CatalogState::Ready => match (self.kind, available) {
@@ -599,20 +603,14 @@ impl ModelList {
         self.search.set_visible(visible);
         self.rows.set_visible(visible);
         let query = self.search.text().trim().to_lowercase();
-        let matches = models.iter().filter(|model| {
-            query.is_empty()
-                || model.name().to_lowercase().contains(&query)
-                || model_name(model).to_lowercase().contains(&query)
-        });
-        render_models(&self.locale, &self.rows, matches, |model| {
-            self.add_row(model.clone(), selected);
+        let matches = matching_models(models, &query, self.locale.current().code());
+        render_models(&self.locale, &self.rows, matches, |row| {
+            self.add_row(row, selected);
         });
     }
 
-    fn add_row(self: &Rc<Self>, model: Model, selected: Option<&str>) {
-        let approximate = self.kind == ModelKind::Editor && !model.installed();
-        let size = self.locale.label(text::file_size(model.bytes, approximate));
-        size.add_css_class("caption");
+    fn add_row(self: &Rc<Self>, row: LocalRow<'_>, selected: Option<&str>) {
+        let model = row.model;
         let command = if model.installed() {
             text::SELECT
         } else {
@@ -622,12 +620,13 @@ impl ModelList {
             &self.locale,
             &self.rows,
             model.name(),
-            &model_name(&model),
-            Some(&size),
+            &model_name(model),
+            Some(row),
             model.is_selected(selected),
             command,
         );
         if let Some(action) = action {
+            let model = model.clone();
             action.set_sensitive(
                 self.rows.get_sensitive() && (model.installed() || !self.busy.get()),
             );
@@ -729,12 +728,50 @@ fn render_models<T>(
     }
 }
 
+struct LocalRow<'a> {
+    model: &'a Model,
+    preferred_language: &'a str,
+}
+
+fn matching_models<'a>(
+    models: &'a [Model],
+    query: &'a str,
+    preferred_language: &'a str,
+) -> impl Iterator<Item = LocalRow<'a>> {
+    let exact = LanguageCode::parse(query).filter(|code| {
+        models
+            .iter()
+            .filter_map(|m| m.speech_info.as_ref())
+            .any(|info| info.languages.iter().any(|lang| &lang.code == code))
+    });
+    models.iter().filter_map(move |model| {
+        if query.is_empty() {
+            return model.shown_by_default().then_some(LocalRow {
+                model,
+                preferred_language,
+            });
+        }
+        let info = model.speech_info.as_ref();
+        let language = info.and_then(|info| languages::find(info, query, exact.as_ref()));
+        let matches = language.is_some()
+            || exact.is_none()
+                && (model.name().to_lowercase().contains(query)
+                    || model_name(model).to_lowercase().contains(query)
+                    || info
+                        .is_some_and(|info| info.repository.to_ascii_lowercase().contains(query)));
+        matches.then_some(LocalRow {
+            model,
+            preferred_language: language.unwrap_or(preferred_language),
+        })
+    })
+}
+
 fn model_row(
     locale: &Locale,
     rows: &gtk::Box,
     id: &str,
     name: &str,
-    size: Option<&gtk::Label>,
+    local: Option<LocalRow<'_>>,
     selected: bool,
     command: Text,
 ) -> Option<gtk::Button> {
@@ -747,9 +784,42 @@ fn model_row(
         .ellipsize(gtk::pango::EllipsizeMode::End)
         .build();
     label.set_tooltip_text(Some(id));
-    row.append(&label);
-    if let Some(size) = size {
-        row.append(size);
+    let title = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    title.set_valign(gtk::Align::Center);
+    title.append(&label);
+    row.append(&title);
+    if let Some(LocalRow {
+        model,
+        preferred_language,
+    }) = local
+    {
+        let whisper = matches!(model.id(), ModelId::Speech(SpeechModel::Whisper(_)));
+        if let Some(info) = &model.speech_info {
+            let details = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            if !info.languages.is_empty() {
+                details.append(&languages::button(
+                    locale,
+                    info,
+                    whisper,
+                    preferred_language,
+                ));
+            }
+            let publisher = info.repository.split('/').next().unwrap();
+            let source = gtk::Label::builder()
+                .label(if whisper { "whisper.cpp" } else { publisher })
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .xalign(0.)
+                .build();
+            source.set_tooltip_text(Some(&info.repository));
+            source.add_css_class("caption");
+            details.append(&source);
+            title.append(&details);
+            row.add_css_class("with-languages");
+        }
+        let approximate = !model.installed() && !whisper;
+        let size = locale.label(text::file_size(model.bytes, approximate));
+        size.add_css_class("caption");
+        row.append(&size);
     }
     let action = gtk::Button::new();
     action.set_valign(gtk::Align::Center);
@@ -781,7 +851,21 @@ fn model_name(model: &Model) -> String {
 
 fn speech_name(model: &SpeechModel) -> String {
     match model {
-        SpeechModel::GigaAmV4 => "GigaAM v4 RNN-T".into(),
+        SpeechModel::Gguf(id) => {
+            let filename = id.filename();
+            let stem = filename.trim_end_matches(".gguf").trim_end_matches("-F16");
+            let name = display_name(stem)
+                .replace("Gigaam", "GigaAM")
+                .replace(" multilingual ", " Multilingual ")
+                .replace(" e2e rnnt", " RNN-T")
+                .replace(" e2e ctc", " CTC")
+                .replace(" tdt ", " TDT ");
+            if name.starts_with("Whisper ") {
+                format!("{name} · GGUF")
+            } else {
+                name
+            }
+        }
         SpeechModel::Whisper(id) => format!("Whisper {}", display_name(id.as_str())),
     }
 }
