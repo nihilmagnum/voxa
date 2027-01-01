@@ -63,7 +63,7 @@ The settings above the model list apply to your next dictation.
 - Whisper uses **Fast** by default. **Beam Search** compares several transcriptions and can take longer. Selecting GigaAM hides this setting and preserves your choice for Whisper.
 - **Voice activity detection (VAD)** skips silence at the start and end of the recording and keeps pauses between words. It's off by default. Click **Download and enable** to install Silero VAD. You can then switch it on and off without downloading it again.
 
-The first dictation may take longer. Voxa loads the model as you speak and keeps it in memory until you switch models or quit. If Vulkan acceleration fails, Voxa retries transcription on the CPU.
+Voxa loads the model as you speak. After five minutes of inactivity, Voxa unloads Whisper from GPU memory. The first dictation after startup or such a pause may take a little longer. If Vulkan acceleration fails, Voxa retries transcription on the CPU.
 
 Quit Voxa with **Ctrl+Q** before using the following commands. For a source installation, use `"$HOME/.local/bin/voxa"` in place of `voxa` if that directory isn't in your `PATH`.
 

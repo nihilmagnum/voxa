@@ -12,6 +12,7 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
     thread,
     time::{Duration, Instant},
@@ -56,7 +57,7 @@ impl EditingPace {
 }
 
 pub(super) struct LocalProcessor {
-    requests: Sender<ModelRequest>,
+    requests: mpsc::Sender<ModelRequest>,
 }
 
 struct ModelRequest {
@@ -90,11 +91,11 @@ impl PendingRecording {
 
 impl LocalProcessor {
     pub fn new(events: Sender<Event>) -> Self {
-        let (requests, pending) = async_channel::unbounded::<ModelRequest>();
+        let (requests, pending) = mpsc::channel();
         thread::spawn(move || {
             let mut recognizer = None;
             let mut pace = EditingPace::default();
-            while let Ok(request) = pending.recv_blocking() {
+            while let Ok(request) = next_request(&pending, &mut recognizer) {
                 let ModelRequest {
                     plan,
                     recording,
@@ -134,7 +135,7 @@ impl LocalProcessor {
         let (submit, recording) = async_channel::bounded(1);
         let ready = Arc::new(AtomicBool::new(false));
         self.requests
-            .try_send(ModelRequest {
+            .send(ModelRequest {
                 plan,
                 recording,
                 ready: ready.clone(),
@@ -142,6 +143,20 @@ impl LocalProcessor {
             .map_err(|_| Failure::Recognition)?;
         Ok(PendingRecording { submit, ready })
     }
+}
+
+fn next_request(
+    pending: &mpsc::Receiver<ModelRequest>,
+    recognizer: &mut Option<Recognizer>,
+) -> Result<ModelRequest, mpsc::RecvError> {
+    if let Some(timeout) = recognizer.as_ref().and_then(Recognizer::idle_timeout) {
+        match pending.recv_timeout(timeout) {
+            Ok(request) => return Ok(request),
+            Err(mpsc::RecvTimeoutError::Timeout) => *recognizer = None,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Err(mpsc::RecvError),
+        }
+    }
+    pending.recv()
 }
 
 fn recognizer_for(
@@ -201,7 +216,7 @@ fn process(
 
 #[test]
 fn cancelling_during_preload_keeps_the_next_recording_separate() {
-    let (requests, pending) = async_channel::unbounded();
+    let (requests, pending) = mpsc::channel();
     let processor = LocalProcessor { requests };
     let start = || {
         processor

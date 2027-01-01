@@ -10,7 +10,7 @@ use crate::{
     application::{Failure, RecognitionSettings, SearchMode, SpeechWeights, Transcription},
     domain::Dictionary,
 };
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 pub struct Recognizer {
     pub(super) weights: SpeechWeights,
@@ -47,6 +47,14 @@ impl Recognizer {
             }
         };
         Ok(Self { weights, backend })
+    }
+
+    pub(super) fn idle_timeout(&self) -> Option<Duration> {
+        match self.backend {
+            #[cfg(feature = "vulkan")]
+            Backend::WhisperGpu(_) => Some(Duration::from_secs(5 * 60)),
+            _ => None,
+        }
     }
 
     pub fn recognize(
