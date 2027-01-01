@@ -2,13 +2,13 @@ use super::{Audio, pcm, runtime, speech::VoiceDetector, worker::Worker};
 use crate::application::{Failure, Transcription};
 use std::{io, path::Path, process::Command};
 
-pub(super) struct GigaAm {
+pub(super) struct Gguf {
     worker: Worker,
     cpu_retry: Option<Command>,
     vad: VoiceDetector,
 }
 
-impl GigaAm {
+impl Gguf {
     pub fn load(executable: &Path, path: &str) -> Result<Self, Failure> {
         let mut command = Command::new(executable.with_file_name("voxa-gigaam"));
         command.arg(path).env_remove("TRANSCRIBE_DUMP_DIR");

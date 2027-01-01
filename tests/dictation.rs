@@ -274,7 +274,8 @@ fn local_voice_to_text() {
 #[test]
 #[ignore = "requires installed GigaAM v4 weights and a 16 kHz mono float32 greeting"]
 fn gigaam_keeps_recognizing_after_a_short_click() {
-    let weights = LocalModels.speech_weights(&SpeechModel::GigaAmV4).unwrap();
+    let model = SpeechModel::try_from("gigaam-v4-e2e-rnnt".to_owned()).unwrap();
+    let weights = LocalModels.speech_weights(&model).unwrap();
     let mut model = Recognizer::load(weights, env!("CARGO_BIN_EXE_voxa")).unwrap();
     let mut recognize = |pcm| {
         model

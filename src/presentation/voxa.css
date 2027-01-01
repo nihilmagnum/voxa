@@ -272,3 +272,23 @@ window.voxa {
   box-shadow: none;
   text-shadow: none;
 }
+
+.voxa .model-row.with-languages { padding: 7px 14px; }
+.voxa .model-row .languages button {
+  min-width: 0;
+  min-height: 23px;
+  padding: 0 5px;
+  margin-left: -5px;
+  color: @jade;
+  font-size: 0.84em;
+  font-weight: 600;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  box-shadow: none;
+  text-shadow: none;
+}
+.voxa .model-row .languages button:hover,
+.voxa .model-row .languages button:checked { background: alpha(@jade, 0.1); }
+.voxa .language-scores { min-width: 320px; margin: 6px; font-weight: 400; }
+.voxa .language-scores > label:first-child { font-weight: 700; }

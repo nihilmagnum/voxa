@@ -107,6 +107,7 @@ fn parse(data: &[u8]) -> Option<Vec<Model>> {
                     id: ModelId::Editor(name),
                     bytes,
                     installed: false,
+                    speech_info: None,
                     family_updated_at,
                 });
             }
@@ -204,6 +205,7 @@ pub(super) fn list(preview: &dyn Fn(Vec<Model>)) -> ModelCatalog {
                 id: ModelId::Editor(tag.name.clone()),
                 bytes: tag.size,
                 installed: true,
+                speech_info: None,
                 family_updated_at: None,
             });
         }

@@ -56,14 +56,22 @@ Changes apply to your next dictation, even with editing off. For recordings up t
 
 Open **Models → Speech recognition**. If the model you want isn't installed, click **Download**. Once it's installed, click **Select** unless the model already shows **✓ Selected**.
 
-Multilingual Whisper Large v3 is the default. For Russian and English, you can select **GigaAM v4 RNN-T** (about 479 MB). Your choice applies to the next dictation. Voxa stores the files in `~/.local/share/voxa/`.
+Whisper Large v3 is the default. The selected model and other installed models appear first, followed by up to 30 compatible GGUF models ranked by monthly downloads on Hugging Face, then Whisper variants. Opening the tab refreshes each catalog if 24 hours have passed since its last successful update. Installed models remain available offline, even if they leave the ranking.
+
+Search covers the full saved catalog of compatible models, including those outside the top 30. Enter a model name, Hugging Face repository, language or language code, such as `de`. Clear the search field to return to the default list.
+
+Click the codes under a model name to see its languages and FLEURS scores. WER measures word errors and CER measures character errors. Compare the same metric for the same language. Lower is better. A dash means the publisher provided no score.
+
+Each row shows the publisher or the whisper.cpp engine below the model name. You can install models with the same filename from different publishers. For whisper.cpp variants, Voxa lists the model and benchmark sources separately. The scores are for GGUF Q8_0 on transcribe.cpp. Results may differ for the downloadable GGUF F16 files and whisper.cpp models.
+
+Your choice applies to the next dictation. Voxa stores files in `~/.local/share/voxa/`. New GGUF downloads and their metadata go under `gguf/<publisher>/<repository>/` in that directory.
 
 The settings above the model list apply to your next dictation.
 
-- Whisper uses **Fast** by default. **Beam Search** compares several transcriptions and can take longer. Selecting GigaAM hides this setting and preserves your choice for Whisper.
+- Whisper uses **Fast** by default. **Beam Search** compares several transcriptions and can take longer. Selecting a GGUF model hides this setting and preserves your choice for Whisper.
 - **Voice activity detection (VAD)** skips silence at the start and end of the recording and keeps pauses between words. It's off by default. Click **Download and enable** to install Silero VAD. You can then switch it on and off without downloading it again.
 
-The first dictation may take longer. Voxa loads the model as you speak and keeps it in memory until you switch models or quit. If Vulkan acceleration fails, Voxa retries transcription on the CPU.
+Voxa loads the model as you speak. After five minutes of inactivity, Voxa unloads Whisper from GPU memory. The first dictation after startup or such a pause may take a little longer. If Vulkan acceleration fails, Voxa retries transcription on the CPU.
 
 Quit Voxa with **Ctrl+Q** before using the following commands. For a source installation, use `"$HOME/.local/bin/voxa"` in place of `voxa` if that directory isn't in your `PATH`.
 
@@ -90,7 +98,7 @@ Editing is on by default with `qwen3.5:9b`. Start [Ollama](https://ollama.com/) 
 
 If the model isn't installed, click **Download**. To switch models, click **Select**. If you were using a cloud service, it stays active until you confirm your choice.
 
-When you open the [Whisper](https://huggingface.co/ggerganov/whisper.cpp/tree/main) or [Ollama](https://ollama.kinduff.com/) tab, Voxa refreshes the catalog if it's more than a day old. The selected model comes first, followed by installed models and available downloads. Each group lists recently updated models first.
+Opening the **Ollama** tab refreshes the [model list](https://ollama.kinduff.com/) if it is more than a day old. Each group lists recently updated model families first.
 
 ### OpenAI or Claude
 

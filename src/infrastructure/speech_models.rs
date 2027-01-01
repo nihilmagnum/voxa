@@ -1,15 +1,18 @@
+mod hub;
+
 use super::catalog::{self, Source};
 use crate::application::{
-    Model, ModelCatalog, ModelError, ModelId, SpeechModel, SpeechWeights, WhisperId,
+    GgufId, LanguageCode, Model, ModelCatalog, ModelError, ModelId, SpeechInfo, SpeechLanguage,
+    SpeechModel, SpeechWeights, WhisperId,
 };
 use gtk::glib::{self, Checksum, ChecksumType};
 use rustix::fs::{AtFlags, CWD, Mode, OFlags, linkat, open};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     fs::{self, File},
     io::{Read, Write},
     os::fd::AsRawFd,
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -43,17 +46,6 @@ struct WhisperFile {
     updated_at: Option<i64>,
 }
 
-const GIGAAM_FILE: &str = "gigaam-v4-e2e-rnnt-F16.gguf";
-const GIGAAM_REPO: &str = "handy-computer/gigaam-v4-e2e-rnnt-gguf";
-const GIGAAM_REVISION: &str = "442d9ac7b0e71f6db48ad8021600a51bf48509c8";
-
-fn gigaam() -> Weights {
-    Weights {
-        bytes: 478_906_688,
-        sha256: "2316a5ed089c77567ad0efcb2a334d8af5ab043188f877d47d77b39464ecb39e".into(),
-    }
-}
-
 pub(super) const SILERO_BYTES: u64 = 885_098;
 const SILERO_FILE: &str = "ggml-silero-v6.2.0.bin";
 
@@ -69,12 +61,17 @@ fn source() -> Source<WhisperFile> {
 }
 
 fn fetch() -> Option<Vec<u8>> {
-    const TREE: &str = "https://huggingface.co/api/models/ggerganov/whisper.cpp/tree/main?";
+    fetch_pages::<HubFile>(&format!(
+        "https://huggingface.co/api/models/{WHISPER_REPOSITORY}/tree/main?expand=true"
+    ))
+}
+
+fn fetch_pages<T: DeserializeOwned + Serialize>(first: &str) -> Option<Vec<u8>> {
+    let endpoint = first.split_once('?')?.0;
     let client = catalog::client();
-    let mut url = format!("{TREE}expand=true");
+    let mut url = first.to_owned();
     let mut remaining = catalog::MAX_BYTES;
-    let mut files = Vec::new();
-    // С датами Hugging Face выдаёт до 50 файлов на страницу, включая служебные.
+    let mut entries = Vec::new();
     loop {
         let mut response = client.get(&url).call().ok()?;
         let bytes = response
@@ -84,11 +81,11 @@ fn fetch() -> Option<Vec<u8>> {
             .read_to_vec()
             .ok()?;
         remaining = remaining.checked_sub(bytes.len() as u64)?;
-        let page: Vec<HubFile> = serde_json::from_slice(&bytes).ok()?;
+        let page: Vec<T> = serde_json::from_slice(&bytes).ok()?;
         if page.is_empty() {
             return None;
         }
-        files.extend(page);
+        entries.extend(page);
         let Some(link) = response.headers().get("link") else {
             break;
         };
@@ -97,12 +94,12 @@ fn fetch() -> Option<Vec<u8>> {
             .ok()?
             .strip_prefix('<')?
             .strip_suffix(">; rel=\"next\"")?;
-        if !next.starts_with(TREE) || next == url {
+        if next.split_once('?')?.0 != endpoint || next == url {
             return None;
         }
         url = next.to_owned();
     }
-    serde_json::to_vec(&files).ok()
+    serde_json::to_vec(&entries).ok()
 }
 
 fn whisper_id(filename: &str) -> Option<WhisperId> {
@@ -117,16 +114,9 @@ fn parse(data: &[u8]) -> Option<Vec<WhisperFile>> {
         let Some(id) = whisper_id(&file.path) else {
             continue;
         };
-        let sha256 = file.lfs?.oid;
-        if file.size == 0 || sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return None;
-        }
         weights.push(WhisperFile {
             id,
-            weights: Weights {
-                bytes: file.size,
-                sha256: sha256.to_ascii_lowercase(),
-            },
+            weights: Weights::new(file.size, file.lfs?.oid)?,
             updated_at: file
                 .last_commit
                 .and_then(|commit| catalog::timestamp(&commit.date)),
@@ -139,20 +129,38 @@ fn directory() -> PathBuf {
     glib::user_data_dir().join("voxa")
 }
 
+fn gguf_path(id: &GgufId) -> PathBuf {
+    if id.repository().is_some() {
+        directory().join("gguf").join(id.as_str())
+    } else {
+        directory().join(id.filename())
+    }
+}
+
+const WHISPER_REPOSITORY: &str = "ggerganov/whisper.cpp";
+
 fn whisper_filename(id: &WhisperId) -> String {
     format!("ggml-{}.bin", id.as_str())
 }
 
 impl Weights {
+    fn new(bytes: u64, sha256: String) -> Option<Self> {
+        if bytes == 0 || sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        Some(Self {
+            bytes,
+            sha256: sha256.to_ascii_lowercase(),
+        })
+    }
+
     fn install(
         &self,
-        repo: &str,
-        revision: &str,
-        filename: &str,
+        source: impl Read,
+        path: &Path,
+        metadata: Option<&[u8]>,
         mut progress: impl FnMut(u64, u64) -> Result<(), ModelError>,
     ) -> Result<(), ModelError> {
-        let source = fetch_model(repo, revision, filename)?;
-        let path = directory().join(filename);
         let directory = path.parent().unwrap();
         fs::create_dir_all(directory).map_err(|_| ModelError::Storage)?;
         // Безымянный файл исчезнет и при выходе из приложения во время загрузки.
@@ -166,6 +174,14 @@ impl Weights {
         self.copy_verified(source, &mut file, &mut progress)?;
         file.sync_all().map_err(|_| ModelError::Storage)?;
         progress(self.bytes, self.bytes)?;
+        // Модель появляется в каталоге в момент публикации файла весов.
+        if let Some(metadata) = metadata {
+            if path.try_exists().map_err(|_| ModelError::Storage)? {
+                return Err(ModelError::Storage);
+            }
+            glib::file_set_contents(path.with_extension("json"), metadata)
+                .map_err(|_| ModelError::Storage)?;
+        }
         let source = format!("/proc/self/fd/{}", file.as_raw_fd());
         linkat(CWD, source, CWD, path, AtFlags::SYMLINK_FOLLOW).map_err(|_| ModelError::Storage)
     }
@@ -202,17 +218,16 @@ impl Weights {
 }
 
 pub(super) fn weights(model: &SpeechModel) -> Option<SpeechWeights> {
-    let installed_path = |filename: &str| {
-        let path = directory().join(filename);
+    let installed_path = |path: PathBuf| {
         if !path.is_file() {
             return None;
         }
         path.into_os_string().into_string().ok()
     };
     match model {
-        SpeechModel::GigaAmV4 => installed_path(GIGAAM_FILE).map(SpeechWeights::GigaAm),
+        SpeechModel::Gguf(id) => installed_path(gguf_path(id)).map(SpeechWeights::Gguf),
         SpeechModel::Whisper(id) => {
-            installed_path(&whisper_filename(id)).map(SpeechWeights::Whisper)
+            installed_path(directory().join(whisper_filename(id))).map(SpeechWeights::Whisper)
         }
     }
 }
@@ -229,42 +244,91 @@ pub(super) fn vad_path() -> Option<String> {
     path.into_os_string().into_string().ok()
 }
 
-fn installed() -> Vec<Model> {
-    let Ok(files) = fs::read_dir(directory()) else {
-        return Vec::new();
-    };
-    files
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name();
-            let id = whisper_id(name.to_str()?)?;
-            let metadata = entry.path().metadata().ok()?;
-            metadata.is_file().then_some(Model {
-                id: ModelId::Speech(SpeechModel::Whisper(id)),
-                bytes: metadata.len(),
-                installed: true,
-                family_updated_at: None,
-            })
-        })
-        .collect()
+fn entries(path: impl AsRef<Path>) -> impl Iterator<Item = fs::DirEntry> {
+    fs::read_dir(path).into_iter().flatten().flatten()
 }
 
-pub(super) fn list(preview: &dyn Fn(Vec<Model>)) -> ModelCatalog {
-    let local = installed();
-    let gigaam = Model {
-        id: ModelId::Speech(SpeechModel::GigaAmV4),
-        bytes: gigaam().bytes,
-        installed: weights(&SpeechModel::GigaAmV4).is_some(),
-        family_updated_at: catalog::timestamp("2026-12-02T08:32:45Z"),
+fn subdirectories(path: impl AsRef<Path>) -> impl Iterator<Item = PathBuf> {
+    entries(path)
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .map(|entry| entry.path())
+}
+
+fn installed(root: &Path) -> Vec<Model> {
+    let gguf = root.join("gguf");
+    let mut models = Vec::new();
+    for entry in entries(root) {
+        let name = entry.file_name();
+        let Some(filename) = name.to_str() else {
+            continue;
+        };
+        let speech = whisper_id(filename)
+            .map(SpeechModel::Whisper)
+            .or_else(|| GgufId::parse(filename).map(SpeechModel::Gguf));
+        if let Some(model) = speech.and_then(|id| local_model(id, &entry.path())) {
+            models.push(model);
+        }
+    }
+    let files = subdirectories(&gguf)
+        .flat_map(subdirectories)
+        .flat_map(entries);
+    models.extend(files.filter_map(|entry| {
+        let path = entry.path();
+        let id = GgufId::parse(path.strip_prefix(&gguf).ok()?.to_str()?)?;
+        local_model(SpeechModel::Gguf(id), &path)
+    }));
+    models
+}
+
+fn local_model(speech: SpeechModel, path: &Path) -> Option<Model> {
+    let file = path.metadata().ok().filter(|file| file.is_file())?;
+    let speech_info = match &speech {
+        SpeechModel::Gguf(id) => id.repository().map(|repo| {
+            let metadata = fs::read(path.with_extension("json"))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<hub::Metadata>(&bytes).ok());
+            SpeechInfo {
+                repository: repo.into(),
+                benchmark_repository: None,
+                rank: None,
+                languages: metadata.map(|m| m.languages).unwrap_or_default(),
+            }
+        }),
+        SpeechModel::Whisper(_) => None,
     };
-    source().list(preview, |weights| {
-        let mut models = merge(&local, weights);
-        models.push(gigaam.clone());
-        models
+    Some(Model {
+        id: ModelId::Speech(speech),
+        bytes: file.len(),
+        installed: true,
+        family_updated_at: None,
+        speech_info,
     })
 }
 
-fn merge(local: &[Model], weights: &[WhisperFile]) -> Vec<Model> {
+pub(super) fn list(preview: &dyn Fn(Vec<Model>)) -> ModelCatalog {
+    let local = installed(&directory());
+    let whisper = source();
+    let hub = hub::source();
+    let mut files = whisper.snapshot();
+    let mut releases = hub.snapshot();
+    if !files.fresh || !releases.fresh {
+        preview(merge(&local, &files.entries, &releases.entries));
+        std::thread::scope(|scope| {
+            scope.spawn(|| files.refresh());
+            releases.refresh();
+        });
+    }
+    let state = catalog::state(
+        files.fresh && releases.fresh,
+        files.entries.is_empty() && releases.entries.is_empty(),
+    );
+    ModelCatalog {
+        models: merge(&local, &files.entries, &releases.entries),
+        state,
+    }
+}
+
+fn merge(local: &[Model], weights: &[WhisperFile], releases: &[hub::Release]) -> Vec<Model> {
     let mut models = local.to_vec();
     for w in weights {
         if !local.iter().any(|m| m.name() == w.id.as_str()) {
@@ -273,21 +337,74 @@ fn merge(local: &[Model], weights: &[WhisperFile]) -> Vec<Model> {
                 bytes: w.weights.bytes,
                 installed: false,
                 family_updated_at: None,
+                speech_info: None,
             });
         }
     }
-    // Поздняя публикация сжатого файла не меняет возраст базовой модели.
     for model in &mut models {
-        let id = model.name();
+        let ModelId::Speech(SpeechModel::Whisper(whisper)) = &model.id else {
+            continue;
+        };
+        let id = whisper.as_str();
         let base = id.split_once("-q").map_or(id, |(base, _)| base);
+        model.speech_info = Some(whisper_info(base, releases));
         model.family_updated_at = weights
             .iter()
             .find(|w| w.id.as_str() == base)
             .or_else(|| weights.iter().find(|w| w.id.as_str() == id))
             .and_then(|w| w.updated_at);
     }
+    for (index, release) in releases.iter().enumerate() {
+        let rank = index + 1;
+        if let Some(model) = models[..local.len()]
+            .iter_mut()
+            .find(|m| m.name() == release.id.as_str() || release.is_legacy_install(m.name()))
+        {
+            if let Some(info) = &mut model.speech_info {
+                info.rank = Some(rank);
+            } else {
+                model.speech_info = Some(release.info(rank));
+            }
+            continue;
+        }
+        models.push(Model {
+            id: ModelId::Speech(SpeechModel::Gguf(release.id.clone())),
+            bytes: release.bytes,
+            installed: false,
+            family_updated_at: None,
+            speech_info: Some(release.info(rank)),
+        });
+    }
     models.sort_by(|a, b| a.name().cmp(b.name()));
     models
+}
+
+fn whisper_info(base: &str, releases: &[hub::Release]) -> SpeechInfo {
+    let reference = releases
+        .iter()
+        .filter(|r| r.whisper_base.as_deref() == Some(base))
+        .min_by_key(|r| std::cmp::Reverse(r.score_count()));
+    let languages = (0..=whisper_rs::get_lang_max_id())
+        .filter_map(whisper_rs::get_lang_str)
+        .filter(|code| *code != "yue" || base.starts_with("large-v3"))
+        .filter_map(LanguageCode::parse)
+        .map(|code| SpeechLanguage {
+            error_rate: reference.and_then(|r| {
+                r.metadata
+                    .languages
+                    .iter()
+                    .find(|lang| lang.code == code)?
+                    .error_rate
+            }),
+            code,
+        })
+        .collect();
+    SpeechInfo {
+        repository: WHISPER_REPOSITORY.into(),
+        benchmark_repository: reference.map(|r| r.repository().to_owned()),
+        rank: None,
+        languages,
+    }
 }
 
 pub(super) fn download(
@@ -295,21 +412,22 @@ pub(super) fn download(
     progress: impl FnMut(u64, u64) -> Result<(), ModelError>,
 ) -> Result<(), ModelError> {
     match model {
-        SpeechModel::GigaAmV4 => {
-            gigaam().install(GIGAAM_REPO, GIGAAM_REVISION, GIGAAM_FILE, progress)
-        }
+        SpeechModel::Gguf(id) => hub::source()
+            .cached()
+            .into_iter()
+            .find(|r| &r.id == id)
+            .ok_or(ModelError::Download)?
+            .install(progress),
         SpeechModel::Whisper(id) => {
             let file = source()
                 .cached()
                 .into_iter()
                 .find(|file| &file.id == id)
                 .ok_or(ModelError::Download)?;
-            file.weights.install(
-                "ggerganov/whisper.cpp",
-                "main",
-                &whisper_filename(id),
-                progress,
-            )
+            let filename = whisper_filename(id);
+            let source = fetch_model(WHISPER_REPOSITORY, "main", &filename)?;
+            file.weights
+                .install(source, &directory().join(&filename), None, progress)
         }
     }
 }
@@ -355,7 +473,7 @@ fn a_new_quantization_keeps_the_age_of_its_base_model() {
     ];
     let weights = parse(&serde_json::to_vec(&data).unwrap()).unwrap();
     let mut catalog = ModelCatalog {
-        models: merge(&[], &weights),
+        models: merge(&[], &weights, &[]),
         state: crate::application::CatalogState::Ready,
     };
     catalog.sort_for_selection(Some("base"));

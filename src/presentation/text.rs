@@ -440,6 +440,10 @@ pub const CHOOSE_LOCAL: Text = tr(
     "Select an installed model to edit on this device.",
 );
 pub const CANCEL_DOWNLOAD: Text = tr("Отменить", "Cancel");
+pub const SEARCH_SPEECH: Text = tr(
+    "Весь каталог · название модели или язык",
+    "Search the full catalog by name or language",
+);
 pub const SEARCH: Text = tr("Поиск по названию", "Search by name");
 pub const CHOOSE_SPEECH: Text = tr("Выберите модель распознавания", "Choose speech model");
 pub const NO_EDITING: Text = tr("Без правки", "Editing off");
@@ -504,13 +508,23 @@ pub const INSTALLED_ONLY: Text = tr(
     "Каталог недоступен. Показаны только установленные модели.",
     "Catalog unavailable. Showing installed models only.",
 );
-pub const WHISPER_OFFLINE: Text = tr(
-    "Каталог Whisper недоступен. Показаны GigaAM и установленные модели.",
-    "Whisper catalog unavailable. Showing GigaAM and installed models.",
-);
 pub const SPEECH_READY: Text = tr(
-    "GigaAM распознаёт русский и английский. Whisper поддерживает и другие языки.",
-    "GigaAM supports Russian and English. Whisper supports additional languages.",
+    "Сначала установленные модели, затем топ по скачиваниям за месяц и варианты Whisper. Нажмите на языки для сравнения.",
+    "Installed models first, then top downloads over the last month and Whisper variants. Click the languages to see error rates.",
+);
+pub const SPEECH_LANGUAGES: Text = tr("Языки и доля ошибок", "Languages and error rates");
+pub const WEIGHTS_SOURCE: Text = tr("Модель", "Model");
+pub const BENCHMARK_SOURCE: Text = tr("Замеры", "Scores");
+pub fn speech_scores(whisper: bool) -> Text {
+    let download = if whisper { "whisper.cpp" } else { "GGUF F16" };
+    Text {
+        ru: format!("Замеры FLEURS для GGUF Q8_0. Voxa использует {download}.\nWER — ошибки в словах, CER — в символах. Чем меньше, тем лучше. Прочерк — нет замера.").into(),
+        en: format!("FLEURS scores for GGUF Q8_0. Voxa uses {download}.\nWER counts word errors, CER counts character errors. Lower is better. A dash means no score.").into(),
+    }
+}
+pub const NO_SCORES: Text = tr(
+    "Нет замеров FLEURS для Q8_0.",
+    "No FLEURS results for Q8_0.",
 );
 pub const SPEECH_MISSING: Text = tr(
     "Скачайте модель распознавания или выберите установленную.",
@@ -566,5 +580,118 @@ pub fn file_size(bytes: u64, approximate: bool) -> Text {
     Text {
         ru: format!("{prefix}{} {ru}", value.replace('.', ",")).into(),
         en: format!("{prefix}{value} {en}").into(),
+    }
+}
+
+pub fn language_name(code: &str) -> Text {
+    match code {
+        "af" => tr("Африкаанс", "Afrikaans"),
+        "am" => tr("Амхарский", "Amharic"),
+        "ar" => tr("Арабский", "Arabic"),
+        "as" => tr("Ассамский", "Assamese"),
+        "az" => tr("Азербайджанский", "Azerbaijani"),
+        "ba" => tr("Башкирский", "Bashkir"),
+        "be" => tr("Белорусский", "Belarusian"),
+        "bg" => tr("Болгарский", "Bulgarian"),
+        "bn" => tr("Бенгальский", "Bengali"),
+        "bo" => tr("Тибетский", "Tibetan"),
+        "br" => tr("Бретонский", "Breton"),
+        "bs" => tr("Боснийский", "Bosnian"),
+        "ca" => tr("Каталанский", "Catalan"),
+        "cs" => tr("Чешский", "Czech"),
+        "cy" => tr("Валлийский", "Welsh"),
+        "da" => tr("Датский", "Danish"),
+        "de" => tr("Немецкий", "German"),
+        "el" => tr("Греческий", "Greek"),
+        "en" => tr("Английский", "English"),
+        "es" => tr("Испанский", "Spanish"),
+        "et" => tr("Эстонский", "Estonian"),
+        "eu" => tr("Баскский", "Basque"),
+        "fa" => tr("Персидский", "Persian"),
+        "fi" => tr("Финский", "Finnish"),
+        "fil" => tr("Филиппинский", "Filipino"),
+        "fo" => tr("Фарерский", "Faroese"),
+        "fr" => tr("Французский", "French"),
+        "ga" => tr("Ирландский", "Irish"),
+        "gl" => tr("Галисийский", "Galician"),
+        "gsw" => tr("Швейцарский немецкий", "Swiss German"),
+        "gu" => tr("Гуджарати", "Gujarati"),
+        "ha" => tr("Хауса", "Hausa"),
+        "haw" => tr("Гавайский", "Hawaiian"),
+        "he" => tr("Иврит", "Hebrew"),
+        "hi" => tr("Хинди", "Hindi"),
+        "hr" => tr("Хорватский", "Croatian"),
+        "ht" => tr("Гаитянский креольский", "Haitian Creole"),
+        "hu" => tr("Венгерский", "Hungarian"),
+        "hy" => tr("Армянский", "Armenian"),
+        "id" => tr("Индонезийский", "Indonesian"),
+        "is" => tr("Исландский", "Icelandic"),
+        "it" => tr("Итальянский", "Italian"),
+        "ja" => tr("Японский", "Japanese"),
+        "jv" => tr("Яванский", "Javanese"),
+        "ka" => tr("Грузинский", "Georgian"),
+        "kk" => tr("Казахский", "Kazakh"),
+        "km" => tr("Кхмерский", "Khmer"),
+        "kn" => tr("Каннада", "Kannada"),
+        "ko" => tr("Корейский", "Korean"),
+        "ku" => tr("Курдский", "Kurdish"),
+        "ky" => tr("Киргизский", "Kyrgyz"),
+        "la" => tr("Латынь", "Latin"),
+        "lb" => tr("Люксембургский", "Luxembourgish"),
+        "ln" => tr("Лингала", "Lingala"),
+        "lo" => tr("Лаосский", "Lao"),
+        "lt" => tr("Литовский", "Lithuanian"),
+        "lv" => tr("Латышский", "Latvian"),
+        "mg" => tr("Малагасийский", "Malagasy"),
+        "mi" => tr("Маори", "Māori"),
+        "mk" => tr("Македонский", "Macedonian"),
+        "ml" => tr("Малаялам", "Malayalam"),
+        "mn" => tr("Монгольский", "Mongolian"),
+        "mr" => tr("Маратхи", "Marathi"),
+        "ms" => tr("Малайский", "Malay"),
+        "mt" => tr("Мальтийский", "Maltese"),
+        "my" => tr("Бирманский", "Burmese"),
+        "nb" => tr("Норвежский букмол", "Norwegian Bokmål"),
+        "ne" => tr("Непальский", "Nepali"),
+        "nl" => tr("Нидерландский", "Dutch"),
+        "nn" => tr("Норвежский нюнорск", "Norwegian Nynorsk"),
+        "no" => tr("Норвежский", "Norwegian"),
+        "oc" => tr("Окситанский", "Occitan"),
+        "or" => tr("Ория", "Odia"),
+        "pa" => tr("Панджаби", "Punjabi"),
+        "pl" => tr("Польский", "Polish"),
+        "ps" => tr("Пушту", "Pashto"),
+        "pt" => tr("Португальский", "Portuguese"),
+        "ro" => tr("Румынский", "Romanian"),
+        "ru" => tr("Русский", "Russian"),
+        "sa" => tr("Санскрит", "Sanskrit"),
+        "sd" => tr("Синдхи", "Sindhi"),
+        "si" => tr("Сингальский", "Sinhala"),
+        "sk" => tr("Словацкий", "Slovak"),
+        "sl" => tr("Словенский", "Slovenian"),
+        "sn" => tr("Шона", "Shona"),
+        "so" => tr("Сомалийский", "Somali"),
+        "sq" => tr("Албанский", "Albanian"),
+        "sr" => tr("Сербский", "Serbian"),
+        "su" => tr("Сунданский", "Sundanese"),
+        "sv" => tr("Шведский", "Swedish"),
+        "sw" => tr("Суахили", "Swahili"),
+        "ta" => tr("Тамильский", "Tamil"),
+        "te" => tr("Телугу", "Telugu"),
+        "tg" => tr("Таджикский", "Tajik"),
+        "th" => tr("Тайский", "Thai"),
+        "tk" => tr("Туркменский", "Turkmen"),
+        "tl" => tr("Тагальский", "Tagalog"),
+        "tr" => tr("Турецкий", "Turkish"),
+        "tt" => tr("Татарский", "Tatar"),
+        "uk" => tr("Украинский", "Ukrainian"),
+        "ur" => tr("Урду", "Urdu"),
+        "uz" => tr("Узбекский", "Uzbek"),
+        "vi" => tr("Вьетнамский", "Vietnamese"),
+        "yi" => tr("Идиш", "Yiddish"),
+        "yo" => tr("Йоруба", "Yoruba"),
+        "yue" => tr("Кантонский", "Cantonese"),
+        "zh" => tr("Китайский", "Chinese"),
+        _ => Text::plain(code.to_owned()),
     }
 }

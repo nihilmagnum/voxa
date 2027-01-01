@@ -5,12 +5,12 @@ use whisper_rs::{
 
 #[cfg(feature = "vulkan")]
 use super::worker::Worker;
-use super::{Audio, gigaam::GigaAm};
+use super::{Audio, gguf::Gguf};
 use crate::{
     application::{Failure, RecognitionSettings, SearchMode, SpeechWeights, Transcription},
     domain::Dictionary,
 };
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 pub struct Recognizer {
     pub(super) weights: SpeechWeights,
@@ -21,7 +21,7 @@ enum Backend {
     #[cfg(feature = "vulkan")]
     WhisperGpu(Worker),
     WhisperCpu(Decoder),
-    GigaAm(Box<GigaAm>),
+    Gguf(Box<Gguf>),
 }
 
 impl Recognizer {
@@ -42,11 +42,17 @@ impl Recognizer {
                 }
                 Self::cpu(path).map_err(|_| Failure::Model)?
             }
-            SpeechWeights::GigaAm(path) => {
-                Backend::GigaAm(Box::new(GigaAm::load(executable, path)?))
-            }
+            SpeechWeights::Gguf(path) => Backend::Gguf(Box::new(Gguf::load(executable, path)?)),
         };
         Ok(Self { weights, backend })
+    }
+
+    pub(super) fn idle_timeout(&self) -> Option<Duration> {
+        match self.backend {
+            #[cfg(feature = "vulkan")]
+            Backend::WhisperGpu(_) => Some(Duration::from_secs(5 * 60)),
+            _ => None,
+        }
     }
 
     pub fn recognize(
@@ -85,7 +91,7 @@ impl Recognizer {
                 .create_state()
                 .and_then(|state| decoder.decode(state, audio, &context(), settings, progress))
                 .map_err(|_| Failure::Recognition),
-            Backend::GigaAm(model) => model.recognize(audio, settings.vad, progress),
+            Backend::Gguf(model) => model.recognize(audio, settings.vad, progress),
         }
     }
 

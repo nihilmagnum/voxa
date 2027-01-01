@@ -7,7 +7,7 @@ mod credentials;
 mod dictionary_store;
 mod editor;
 mod focus;
-mod gigaam;
+mod gguf;
 #[cfg(feature = "vulkan")]
 mod gpu;
 pub mod hotkeys;

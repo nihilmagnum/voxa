@@ -5,6 +5,16 @@ use std::{fs, path::PathBuf, time::Duration};
 const MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 pub(super) const MAX_BYTES: u64 = 4 * 1024 * 1024;
 
+pub(super) fn state(fresh: bool, empty: bool) -> CatalogState {
+    if fresh {
+        CatalogState::Ready
+    } else if empty {
+        CatalogState::Unavailable
+    } else {
+        CatalogState::Cached
+    }
+}
+
 pub(super) fn timestamp(date: &str) -> Option<i64> {
     glib::DateTime::from_iso8601(date, None)
         .ok()
@@ -54,12 +64,19 @@ impl<T> Source<T> {
         self.load(preview, merge, self.fetch)
     }
 
-    fn fresh(&self) -> bool {
-        fs::metadata(&self.path)
-            .and_then(|file| file.modified())
-            .ok()
-            .and_then(|time| time.elapsed().ok())
-            .is_some_and(|age| age < MAX_AGE)
+    pub fn snapshot(&self) -> Snapshot<'_, T> {
+        let entries = self.cached();
+        let fresh = !entries.is_empty()
+            && fs::metadata(&self.path)
+                .and_then(|file| file.modified())
+                .ok()
+                .and_then(|time| time.elapsed().ok())
+                .is_some_and(|age| age < MAX_AGE);
+        Snapshot {
+            source: self,
+            entries,
+            fresh,
+        }
     }
 
     fn replace(&self, bytes: Vec<u8>) -> Option<Vec<T>> {
@@ -75,27 +92,36 @@ impl<T> Source<T> {
         merge: impl Fn(&[T]) -> Vec<Model>,
         fetch: impl FnOnce() -> Option<Vec<u8>>,
     ) -> ModelCatalog {
-        let entries = self.cached();
-        let models = merge(&entries);
-        if !entries.is_empty() && self.fresh() {
-            return ModelCatalog {
-                models,
-                state: CatalogState::Ready,
-            };
+        let mut data = self.snapshot();
+        if !data.fresh {
+            preview(merge(&data.entries));
+            data.refresh_with(fetch);
         }
-        preview(models.clone());
-        if let Some(updated) = fetch().and_then(|data| self.replace(data)) {
-            return ModelCatalog {
-                models: merge(&updated),
-                state: CatalogState::Ready,
-            };
+        ModelCatalog {
+            models: merge(&data.entries),
+            state: state(data.fresh, data.entries.is_empty()),
         }
-        let state = if entries.is_empty() {
-            CatalogState::Unavailable
-        } else {
-            CatalogState::Cached
-        };
-        ModelCatalog { models, state }
+    }
+}
+
+pub(super) struct Snapshot<'a, T> {
+    source: &'a Source<T>,
+    pub entries: Vec<T>,
+    pub fresh: bool,
+}
+
+impl<T> Snapshot<'_, T> {
+    pub fn refresh(&mut self) {
+        if !self.fresh {
+            self.refresh_with(self.source.fetch);
+        }
+    }
+
+    fn refresh_with(&mut self, fetch: impl FnOnce() -> Option<Vec<u8>>) {
+        if let Some(entries) = fetch().and_then(|bytes| self.source.replace(bytes)) {
+            self.entries = entries;
+            self.fresh = true;
+        }
     }
 }
 
@@ -119,6 +145,7 @@ mod tests {
                     id: crate::application::ModelId::Editor(name.clone()),
                     bytes: 42,
                     installed: false,
+                    speech_info: None,
                     family_updated_at: None,
                 })
                 .collect()

@@ -21,4 +21,6 @@ pub use models::{
     Postprocessing, ProcessingPlan, RecognitionSettings, SearchMode, SpeechWeights,
 };
 pub use processing::{Failure, Transcription, process_recording};
-pub use speech_model::{SpeechModel, WhisperId};
+pub use speech_model::{
+    ErrorRate, GgufId, LanguageCode, SpeechInfo, SpeechLanguage, SpeechModel, WhisperId,
+};

@@ -281,13 +281,13 @@ pub enum Postprocessing {
 #[derive(Debug, PartialEq, Eq)]
 pub enum SpeechWeights {
     Whisper(String),
-    GigaAm(String),
+    Gguf(String),
 }
 
 impl SpeechWeights {
     pub fn path(&self) -> &str {
         match self {
-            Self::Whisper(path) | Self::GigaAm(path) => path,
+            Self::Whisper(path) | Self::Gguf(path) => path,
         }
     }
 }
@@ -315,6 +315,7 @@ pub struct Model {
     pub(crate) id: ModelId,
     pub bytes: u64,
     pub(crate) installed: bool,
+    pub speech_info: Option<super::SpeechInfo>,
     pub(crate) family_updated_at: Option<i64>,
 }
 
@@ -337,6 +338,7 @@ impl ModelCatalog {
             (
                 !model.is_selected(selected),
                 !model.installed,
+                model.speech_rank().unwrap_or(usize::MAX),
                 Reverse(model.family_updated_at),
             )
         });
@@ -359,12 +361,20 @@ impl Model {
         self.installed
     }
 
+    pub fn shown_by_default(&self) -> bool {
+        self.installed || self.speech_rank().is_none_or(|rank| rank <= 30)
+    }
+
     pub fn download_target(&self) -> DownloadTarget {
         DownloadTarget::Model(self.id.clone())
     }
 
     pub fn is_selected(&self, selected: Option<&str>) -> bool {
         self.installed && Some(self.name()) == selected
+    }
+
+    fn speech_rank(&self) -> Option<usize> {
+        self.speech_info.as_ref()?.rank
     }
 }
 
@@ -722,7 +732,7 @@ mod tests {
 
         fn speech_weights(&self, model: &SpeechModel) -> Option<SpeechWeights> {
             Some(match model {
-                SpeechModel::GigaAmV4 => SpeechWeights::GigaAm("gigaam.gguf".into()),
+                SpeechModel::Gguf(id) => SpeechWeights::Gguf(id.filename().to_owned()),
                 SpeechModel::Whisper(id) => SpeechWeights::Whisper(format!("{}.bin", id.as_str())),
             })
         }
@@ -820,16 +830,18 @@ mod tests {
             id: ModelId::Speech(model),
             installed: true,
             bytes: 42,
+            speech_info: None,
             family_updated_at: None,
         };
-        models.select(&installed(SpeechModel::GigaAmV4)).unwrap();
+        let gguf = SpeechModel::try_from("gigaam-v4-e2e-rnnt".to_owned()).unwrap();
+        models.select(&installed(gguf.clone())).unwrap();
         let saved = serde_json::to_string(&models.settings().unwrap()).unwrap();
         let restored: ModelSettings = serde_json::from_str(&saved).unwrap();
-        assert_eq!(restored.speech(), &SpeechModel::GigaAmV4);
+        assert_eq!(restored.speech(), &gguf);
         assert_eq!(first.weights, SpeechWeights::Whisper("large-v3.bin".into()));
         assert_eq!(
             models.begin_dictation().unwrap().weights,
-            SpeechWeights::GigaAm("gigaam.gguf".into())
+            SpeechWeights::Gguf("gigaam-v4-e2e-rnnt-F16.gguf".into())
         );
         models.select(&installed(SpeechModel::default())).unwrap();
         let next = models.begin_dictation().unwrap();
@@ -1158,6 +1170,7 @@ mod tests {
                 id: ModelId::Editor(DEFAULT_EDITOR.into()),
                 bytes: 42,
                 installed: true,
+                speech_info: None,
                 family_updated_at: None,
             })
             .unwrap();
@@ -1188,6 +1201,7 @@ mod tests {
             id: ModelId::Speech(SpeechModel::try_from("tiny".to_owned()).unwrap()),
             bytes: 42,
             installed: false,
+            speech_info: None,
             family_updated_at: None,
         };
         assert!(matches!(
